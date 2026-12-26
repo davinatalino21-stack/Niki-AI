@@ -1121,11 +1121,28 @@ class MainWindow(QMainWindow):
         self.speech_thread.start()
 
     def _on_speech_finished(self) -> None:
+        thread = self.speech_thread
         self.speech_thread = None
         self.speech_worker = None
+        if thread is not None:
+            thread.deleteLater()
 
     def start_voice_input(self) -> None:
         if self.thread is not None:
+            return
+
+        choice = QMessageBox.question(
+            self,
+            "Permitir uso do microfone?",
+            f"A Niki vai gravar até {RECORD_SECONDS} segundos de áudio e enviar "
+            "a gravação à Groq para transcrição em português. O áudio não será "
+            "salvo em arquivo local. Só o texto reconhecido aparecerá no campo "
+            "de mensagem, para você revisar antes de enviar. Deseja continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if choice != QMessageBox.StandardButton.Yes:
+            self._append_message("notice", "Não gravei nem enviei áudio.")
             return
 
         try:
