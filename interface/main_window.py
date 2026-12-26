@@ -1,5 +1,6 @@
 import base64
 import ctypes
+import html
 import os
 import re
 import unicodedata
@@ -32,6 +33,7 @@ from PySide6.QtWidgets import (
 from brain.llm_client import AssistantReply, LLMClient
 from memory.conversation_store import ConversationStore
 from memory.semantic_store import SemanticMemoryStore
+from tools.audio import RECORD_SECONDS, record_microphone_wav
 from tools.screen_capture import DEFAULT_SCREEN_QUESTION, extract_screen_question
 from tools.launcher import (
     execute_launch,
@@ -93,6 +95,71 @@ class VisionWorker(QObject):
             self.failed.emit(str(exc))
 
 
+class VoiceInputWorker(QObject):
+    transcribed = Signal(str)
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(self, client: LLMClient) -> None:
+        super().__init__()
+        self.client = client
+
+    def run(self) -> None:
+        try:
+            wav_data = record_microphone_wav(RECORD_SECONDS)
+            transcript = self.client.transcribe_audio(wav_data)
+            self.transcribed.emit(transcript)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()
+
+
+class SpeechWorker(QObject):
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.text = text
+
+    def run(self) -> None:
+        engine = None
+        try:
+            import pyttsx3
+
+            engine = pyttsx3.init(driverName="sapi5")
+            voices = engine.getProperty("voices") or []
+            for voice in voices:
+                metadata = " ".join(
+                    [
+                        str(getattr(voice, "id", "")),
+                        str(getattr(voice, "name", "")),
+                        str(getattr(voice, "languages", "")),
+                    ]
+                ).casefold()
+                if any(
+                    tag in metadata
+                    for tag in ("pt-br", "pt_br", "portuguese", "brazil")
+                ):
+                    engine.setProperty("voice", voice.id)
+                    break
+
+            engine.setProperty("rate", 178)
+            engine.setProperty("volume", 0.9)
+            engine.say(self.text)
+            engine.runAndWait()
+        except Exception as exc:
+            self.failed.emit(str(exc))
+        finally:
+            if engine is not None:
+                try:
+                    engine.stop()
+                except Exception:
+                    pass
+            self.finished.emit()
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -105,6 +172,10 @@ class MainWindow(QMainWindow):
         self.history = self.store.load()
         self.client: LLMClient | None = None
         self.thread: QThread | None = None
+        self.worker = None
+        self.speech_thread: QThread | None = None
+        self.speech_worker: SpeechWorker | None = None
+        self.voice_output_enabled = True
         self.welcome_card: QFrame | None = None
 
         self._build_interface()
@@ -222,7 +293,7 @@ class MainWindow(QMainWindow):
         status_layout.setSpacing(5)
         status_top = QLabel("●  SISTEMA PRONTO")
         status_top.setObjectName("statusOnline")
-        status_detail = QLabel("さくらの夜  •  v0.7.0")
+        status_detail = QLabel("さくらの夜  •  v0.8.0")
         status_detail.setObjectName("statusDetail")
         status_layout.addWidget(status_top)
         status_layout.addWidget(status_detail)
@@ -260,11 +331,21 @@ class MainWindow(QMainWindow):
         )
         self.screen_button.clicked.connect(self.request_screen_analysis)
 
-        version_pill = QLabel("WINDOWS  •  v0.7.0")
+        self.voice_toggle_button = QPushButton("Voz ligada")
+        self.voice_toggle_button.setObjectName("voiceToggleButton")
+        self.voice_toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.voice_toggle_button.setToolTip(
+            "Ativa ou desativa as respostas faladas pela voz do Windows."
+        )
+        self.voice_toggle_button.clicked.connect(self._toggle_voice_output)
+
+        version_pill = QLabel("WINDOWS  •  v0.8.0")
         version_pill.setObjectName("versionPill")
         version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addLayout(header_titles)
         header_layout.addStretch(1)
+        header_layout.addWidget(self.voice_toggle_button)
+        header_layout.addSpacing(8)
         header_layout.addWidget(self.screen_button)
         header_layout.addSpacing(10)
         header_layout.addWidget(version_pill)
@@ -313,12 +394,22 @@ class MainWindow(QMainWindow):
         self.send_button.setMinimumWidth(112)
         self.send_button.setFixedHeight(43)
 
+        self.voice_input_button = QPushButton("Falar · 10s")
+        self.voice_input_button.setObjectName("voiceInputButton")
+        self.voice_input_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.voice_input_button.setToolTip(
+            "Grava até 10 segundos após o clique e transcreve em português."
+        )
+        self.voice_input_button.setFixedHeight(43)
+        self.voice_input_button.clicked.connect(self.start_voice_input)
+
         composer_row.addWidget(self.message_input, 1)
+        composer_row.addWidget(self.voice_input_button)
         composer_row.addWidget(self.send_button)
         composer_layout.addWidget(composer_card)
 
         composer_hint = QLabel(
-            "ENTER PARA ENVIAR   •   HISTÓRICO SALVO LOCALMENTE"
+            "MICROFONE: ATÉ 10s  •  REVISE A TRANSCRIÇÃO ANTES DE ENVIAR"
         )
         composer_hint.setObjectName("composerHint")
         composer_layout.addWidget(composer_hint)
@@ -455,6 +546,18 @@ class MainWindow(QMainWindow):
                 padding: 8px 12px; font-size: 8pt; font-weight: 700;
             }
 
+
+            QPushButton#voiceToggleButton, QPushButton#voiceInputButton {
+                color: #e4dafa; background: #252744;
+                border: 1px solid #51466f; border-radius: 10px;
+                padding: 0 12px; font-size: 8pt; font-weight: 700;
+            }
+            QPushButton#voiceToggleButton:hover, QPushButton#voiceInputButton:hover {
+                background: #363053;
+            }
+            QPushButton#voiceToggleButton:disabled, QPushButton#voiceInputButton:disabled {
+                color: #77738d; background: #23263b;
+            }
             QPushButton#screenButton {
                 color: #e4dafa; background: #252744;
                 border: 1px solid #51466f; border-radius: 10px;
@@ -626,6 +729,7 @@ class MainWindow(QMainWindow):
         self.history.append({"role": "assistant", "content": content})
         self._append_message("assistant", content)
         self._save_history()
+        self._speak_text(content)
 
     def _show_memories(self) -> None:
         total = self.memory_store.count()
@@ -972,6 +1076,93 @@ class MainWindow(QMainWindow):
             self.on_error(f"Não consegui analisar a tela: {exc}")
             self.on_thread_finished()
 
+    def _toggle_voice_output(self) -> None:
+        self.voice_output_enabled = not self.voice_output_enabled
+        self.voice_toggle_button.setText(
+            "Voz ligada" if self.voice_output_enabled else "Voz desligada"
+        )
+        state = "ativada" if self.voice_output_enabled else "desativada"
+        self._append_message("notice", f"Voz de resposta {state}.")
+
+    @staticmethod
+    def _prepare_speech_text(text: str) -> str:
+        value = html.unescape(text)
+        value = re.sub(r"!? \[([^\]]+)\]\([^)]+\)", r"\1", value)
+        value = re.sub(r"https?://\S+", "link", value)
+        value = re.sub(r"\x60{3}.*?\x60{3}", " bloco de código omitido ", value, flags=re.S)
+        value = re.sub(r"[*_~#>]", "", value)
+        value = re.sub(r"\s+", " ", value).strip()
+        return value[:2200]
+
+    def _speak_text(self, text: str) -> None:
+        spoken = self._prepare_speech_text(text)
+        if (
+            not self.voice_output_enabled
+            or not spoken
+            or (
+                self.speech_thread is not None
+                and self.speech_thread.isRunning()
+            )
+        ):
+            return
+
+        self.speech_thread = QThread(self)
+        self.speech_worker = SpeechWorker(spoken)
+        self.speech_worker.moveToThread(self.speech_thread)
+        self.speech_thread.started.connect(self.speech_worker.run)
+        self.speech_worker.failed.connect(
+            lambda error: self._append_message(
+                "notice", f"Não consegui reproduzir a voz local: {error}"
+            )
+        )
+        self.speech_worker.finished.connect(self.speech_thread.quit)
+        self.speech_thread.finished.connect(self._on_speech_finished)
+        self.speech_thread.start()
+
+    def _on_speech_finished(self) -> None:
+        self.speech_thread = None
+        self.speech_worker = None
+
+    def start_voice_input(self) -> None:
+        if self.thread is not None:
+            return
+
+        try:
+            if self.client is None:
+                self.client = LLMClient()
+
+            self.send_button.setEnabled(False)
+            self.screen_button.setEnabled(False)
+            self.voice_input_button.setEnabled(False)
+            self.message_input.setEnabled(False)
+            self.voice_input_button.setText("Gravando...")
+            self._append_message(
+                "notice",
+                f"Microfone ativo por até {RECORD_SECONDS} segundos. "
+                "Fale agora; a transcrição aparecerá no campo de mensagem para revisão.",
+            )
+
+            self.thread = QThread(self)
+            self.worker = VoiceInputWorker(self.client)
+            self.worker.moveToThread(self.thread)
+            self.thread.started.connect(self.worker.run)
+            self.worker.transcribed.connect(self.on_transcription)
+            self.worker.failed.connect(self.on_error)
+            self.worker.finished.connect(self.thread.quit)
+            self.thread.finished.connect(self.on_thread_finished)
+            self.thread.start()
+        except Exception as exc:
+            self.on_error(str(exc))
+            self.on_thread_finished()
+
+    def on_transcription(self, transcript: str) -> None:
+        self.message_input.setText(transcript)
+        self.message_input.setFocus()
+        self._append_message(
+            "notice",
+            "Transcrição pronta. Revise o texto e pressione **Enviar** quando quiser.",
+        )
+
     def send_message(self) -> None:
         text = self.message_input.text().strip()
         if not text or self.thread is not None:
@@ -1024,6 +1215,7 @@ class MainWindow(QMainWindow):
             self.history.append({"role": "assistant", "content": answer})
             self._append_message("assistant", answer)
             self._save_history()
+            self._speak_text(answer)
             return
 
         self.send_button.setEnabled(False)
@@ -1063,6 +1255,7 @@ class MainWindow(QMainWindow):
         self.history.append({"role": "assistant", "content": answer})
         self._append_message("assistant", answer)
         self._save_history()
+        self._speak_text(answer)
 
         latest_user_message = next(
             (
@@ -1143,6 +1336,7 @@ class MainWindow(QMainWindow):
         self.history.append({"role": "assistant", "content": result})
         self._append_message("assistant", result)
         self._save_history()
+        self._speak_text(result)
 
     def on_error(self, error: str) -> None:
         self._append_message("notice", f"**Erro:** {error}")
@@ -1152,6 +1346,8 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.send_button.setEnabled(True)
         self.screen_button.setEnabled(True)
+        self.voice_input_button.setEnabled(True)
+        self.voice_input_button.setText("Falar · 10s")
         self.message_input.setEnabled(True)
         self.message_input.setFocus()
 
