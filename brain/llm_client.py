@@ -7,30 +7,28 @@ from config import API_KEY, BASE_URL, MODEL_NAME, SYSTEM_PROMPT
 
 
 @dataclass(frozen=True)
+class MemoryCandidate:
+    category: str
+    key: str
+    value: str
+
+
+@dataclass(frozen=True)
 class AssistantReply:
     message: str
     action: str = "none"
     target: str = "none"
     confidence: float = 0.0
     reason: str = ""
+    memories: tuple[MemoryCandidate, ...] = ()
 
 
 ACTION_TARGETS = [
-    "none",
-    "calculator",
-    "notepad",
-    "paint",
-    "file_explorer",
-    "task_manager",
-    "browser",
-    "google",
-    "youtube",
-    "github",
-    "gmail",
-    "chatgpt",
-    "roblox",
-    "wikipedia",
+    "none", "calculator", "notepad", "paint", "file_explorer",
+    "task_manager", "browser", "google", "youtube", "github",
+    "gmail", "chatgpt", "roblox", "wikipedia",
 ]
+MEMORY_CATEGORIES = ["profile", "project", "preference"]
 
 REPLY_SCHEMA = {
     "type": "json_schema",
@@ -45,63 +43,65 @@ REPLY_SCHEMA = {
                 "target": {"type": "string", "enum": ACTION_TARGETS},
                 "confidence": {"type": "number"},
                 "reason": {"type": "string"},
+                "memories": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "category": {
+                                "type": "string",
+                                "enum": MEMORY_CATEGORIES,
+                            },
+                            "key": {"type": "string"},
+                            "value": {"type": "string"},
+                        },
+                        "required": ["category", "key", "value"],
+                        "additionalProperties": False,
+                    },
+                },
             },
             "required": [
-                "message",
-                "action",
-                "target",
-                "confidence",
-                "reason",
+                "message", "action", "target", "confidence", "reason", "memories"
             ],
             "additionalProperties": False,
         },
     },
 }
 
-ACTION_INSTRUCTIONS = """\
-Além de responder normalmente, identifique se a mensagem revela uma intenção
-clara de abrir um aplicativo ou site permitido. Você deve retornar somente o
-objeto JSON exigido pelo formato de resposta.
+INSTRUCTIONS = """\
+Você é Niki, assistente pessoal para Windows. Responda em português brasileiro,
+com estilo educado, objetivo, organizado e discreto. Retorne apenas o JSON
+exigido pelo schema, preenchendo todos os campos.
 
-Campos:
-- message: resposta normal e natural em português brasileiro. Nunca diga que
-  abriu algo; a interface ainda pedirá confirmação antes de executar sugestões.
-- action: "open" apenas quando houver uma intenção prática clara; caso contrário
-  use "none".
-- target: use somente um dos identificadores permitidos no schema.
-- confidence: confiança entre 0 e 1.
-- reason: motivo curto para sugerir a abertura.
+AÇÕES:
+- Identifique intenção prática clara de abrir um destino permitido.
+- calculator: fazer conta/calcular; notepad: anotar/escrever; paint: desenhar;
+  file_explorer: navegar/localizar arquivos; task_manager: consultar processos;
+  browser: navegador; google, youtube, github, gmail, chatgpt, roblox, wikipedia:
+  pedidos claros para abrir esses sites.
+- Uma pergunta conceitual ("como faço uma conta?") deve ser respondida sem abrir
+  a calculadora. "Preciso fazer uma conta" pode sugerir calculadora.
+- "Quero assistir alguma coisa" pode sugerir YouTube.
+- Intenção ambígua, hipotética ou negada: action="none".
+- Nunca invente comandos, caminhos, destinos ou URLs. Nunca sugira terminal,
+  scripts, instalar, apagar, enviar, publicar ou alterar configurações.
+- A aplicação valida o destino e pede confirmação para sugestões implícitas.
 
-Mapeamentos possíveis:
-- calculator: a pessoa quer fazer uma conta ou calcular algo na calculadora.
-- notepad: quer anotar algo ou escrever um texto simples.
-- paint: quer desenhar ou editar uma imagem no Paint.
-- file_explorer: quer navegar pelas pastas ou localizar arquivos.
-- task_manager: quer consultar processos ou desempenho do Windows.
-- browser: quer abrir o navegador sem indicar um site.
-- google: pede claramente para pesquisar na web usando Google.
-- youtube: quer assistir a vídeos ou abrir o YouTube para isso.
-- github: quer abrir GitHub ou trabalhar com repositórios nele.
-- gmail: quer consultar ou escrever e-mails no Gmail.
-- chatgpt: pede explicitamente para abrir o site do ChatGPT.
-- roblox: pede para abrir o Roblox.
-- wikipedia: pede para consultar a Wikipedia.
-
-Regras importantes:
-- Uma pergunta conceitual como "como faço uma conta?" deve ser respondida
-  explicando, sem abrir a calculadora, a menos que a pessoa peça ajuda para
-  usar o aplicativo.
-- "Preciso fazer uma conta" ou "quero calcular isso" pode sugerir calculator.
-- "Quero assistir alguma coisa" pode sugerir youtube, mas a interface sempre
-  pedirá confirmação.
-- Se a intenção estiver ambígua, for hipotética, estiver negada, for sobre algo
-  que já aconteceu ou não se encaixar claramente, use action="none" e pergunte
-  o que a pessoa deseja.
-- Nunca invente sites, URLs, aplicativos, comandos ou destinos.
-- Nunca sugira executar terminal, scripts, arquivos, configurações do sistema,
-  instalar, apagar, enviar, publicar ou alterar dados.
-- A sugestão não autoriza a execução. O programa só pode abrir os destinos
-  fixos permitidos e sempre pede confirmação para sugestões implícitas.
+MEMÓRIAS:
+- Examine SOMENTE a última mensagem do usuário para extrair memórias.
+- Extraia no máximo quatro fatos duradouros, úteis e explicitamente afirmados.
+- Categorias: profile, project, preference.
+- Prefira projetos do usuário, preferências de resposta e ferramentas preferidas.
+- Não armazene perguntas, hipóteses, tarefas pontuais, dados de terceiros ou
+  informações inferidas a partir do texto do assistente.
+- NÃO armazene idade, aniversário, endereço, localização precisa, escola,
+  contatos, e-mail, credenciais, senhas, chaves API, tokens ou dados financeiros.
+- NÃO armazene informações de saúde ou saúde mental, religião, política, raça,
+  etnia, orientação sexual, vida sexual ou histórico criminal.
+- O contexto de memórias fornecido serve apenas para responder melhor, nunca
+  como fonte para criar novas memórias.
+- Se não houver fato duradouro e seguro, retorne memories=[].
+- Use uma chave curta e estável e um valor conciso fiel às palavras do usuário.
 """
 
 
@@ -111,60 +111,77 @@ class LLMClient:
             raise RuntimeError(
                 "OPENAI_API_KEY não configurada. Edite o arquivo .env."
             )
-
         options = {"api_key": API_KEY}
         if BASE_URL:
             options["base_url"] = BASE_URL
-
         self.client = OpenAI(**options)
 
-    def reply(self, history: list[dict[str, str]]) -> AssistantReply:
+    def reply(
+        self,
+        history: list[dict[str, str]],
+        memory_context: str = "",
+    ) -> AssistantReply:
         messages = [
             {
                 "role": "system",
-                "content": SYSTEM_PROMPT + "\n\n" + ACTION_INSTRUCTIONS,
-            },
-            *history,
+                "content": SYSTEM_PROMPT + "\n\n" + INSTRUCTIONS,
+            }
         ]
+        if memory_context:
+            messages.append({"role": "system", "content": memory_context})
+        messages.extend(history)
 
         request = {
             "model": MODEL_NAME,
             "messages": messages,
             "response_format": REPLY_SCHEMA,
         }
-
         try:
             response = self.client.chat.completions.create(**request)
         except BadRequestError:
             # Some OpenAI-compatible providers implement JSON mode but not
-            # Groq's strict JSON Schema mode. Retry with basic JSON validation.
+            # strict JSON Schema mode.
             request["response_format"] = {"type": "json_object"}
             response = self.client.chat.completions.create(**request)
 
         content = response.choices[0].message.content
         if not content:
             raise RuntimeError("A Niki recebeu uma resposta vazia do modelo.")
-
         try:
             payload = json.loads(content)
         except json.JSONDecodeError as exc:
             raise RuntimeError(
-                "O modelo retornou uma resposta estruturada inválida. Tente novamente."
+                "O modelo retornou uma resposta estruturada inválida."
             ) from exc
-
         if not isinstance(payload, dict):
             raise RuntimeError("A resposta do modelo veio em um formato inesperado.")
 
         message = payload.get("message")
+        if not isinstance(message, str) or not message.strip():
+            raise RuntimeError("A resposta da Niki não contém uma mensagem válida.")
+
+        memories: list[MemoryCandidate] = []
+        raw_memories = payload.get("memories", [])
+        if isinstance(raw_memories, list):
+            for item in raw_memories[:4]:
+                if not isinstance(item, dict):
+                    continue
+                category = item.get("category")
+                key = item.get("key")
+                value = item.get("value")
+                if (
+                    category in MEMORY_CATEGORIES
+                    and isinstance(key, str)
+                    and isinstance(value, str)
+                ):
+                    memories.append(
+                        MemoryCandidate(category, key.strip(), value.strip())
+                    )
+
         action = payload.get("action", "none")
         target = payload.get("target", "none")
         confidence = payload.get("confidence", 0.0)
         reason = payload.get("reason", "")
-
-        if not isinstance(message, str) or not message.strip():
-            raise RuntimeError("A resposta da Niki não contém uma mensagem válida.")
-
-        # Treat all unexpected or malformed action data as no action.
         if (
             action != "open"
             or target not in ACTION_TARGETS
@@ -172,13 +189,16 @@ class LLMClient:
             or not isinstance(confidence, (int, float))
             or isinstance(confidence, bool)
         ):
-            return AssistantReply(message=message.strip())
+            return AssistantReply(
+                message=message.strip(),
+                memories=tuple(memories),
+            )
 
-        confidence = max(0.0, min(1.0, float(confidence)))
         return AssistantReply(
             message=message.strip(),
             action="open",
             target=target,
-            confidence=confidence,
+            confidence=max(0.0, min(1.0, float(confidence))),
             reason=reason.strip() if isinstance(reason, str) else "",
+            memories=tuple(memories),
         )
