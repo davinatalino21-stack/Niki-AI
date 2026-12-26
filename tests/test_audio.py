@@ -46,7 +46,7 @@ class AudioFormatTests(unittest.TestCase):
             detector.process(b"\x00" * (FRAME_BYTES - 1))
 
     def test_voice_detector_emits_segment_after_silence(self):
-        detector = VoiceActivityDetector()
+        detector = VoiceActivityDetector(use_webrtcvad=False)
         quiet = frame_with_level(0)
         voice = frame_with_level(3500)
 
@@ -71,7 +71,7 @@ class AudioFormatTests(unittest.TestCase):
         self.assertGreater(len(completed), 0)
 
     def test_voice_detector_detects_quieter_microphone_signal(self):
-        detector = VoiceActivityDetector()
+        detector = VoiceActivityDetector(use_webrtcvad=False)
         quiet = frame_with_level(0)
         soft_voice = frame_with_level(220)
 
@@ -86,7 +86,7 @@ class AudioFormatTests(unittest.TestCase):
         self.assertTrue(started)
 
     def test_voice_detector_ignores_single_frame_noise_spike(self):
-        detector = VoiceActivityDetector()
+        detector = VoiceActivityDetector(use_webrtcvad=False)
         quiet = frame_with_level(0)
         for _ in range(36):
             detector.process(quiet)
@@ -97,7 +97,7 @@ class AudioFormatTests(unittest.TestCase):
         self.assertFalse(detector._in_speech)
 
     def test_reset_discards_partial_segment_and_keeps_calibration(self):
-        detector = VoiceActivityDetector()
+        detector = VoiceActivityDetector(use_webrtcvad=False)
         quiet = frame_with_level(0)
         voice = frame_with_level(3500)
 
@@ -113,6 +113,49 @@ class AudioFormatTests(unittest.TestCase):
         self.assertFalse(detector._in_speech)
         self.assertEqual(detector._frames, [])
         self.assertEqual(detector._noise_floor, learned_floor)
+
+
+class SpeechClassifierTests(unittest.TestCase):
+    class RejectAllSpeech:
+        def is_speech(self, frame: bytes, sample_rate: int) -> bool:
+            return False
+
+    class AcceptSpeech:
+        def is_speech(self, frame: bytes, sample_rate: int) -> bool:
+            return sample_rate == 16000 and len(frame) == FRAME_BYTES
+
+    def test_classifier_rejects_loud_non_speech_frames(self):
+        detector = VoiceActivityDetector(
+            speech_classifier=self.RejectAllSpeech()
+        )
+        quiet = frame_with_level(0)
+        loud_music_like_signal = frame_with_level(3500)
+
+        for _ in range(36):
+            detector.process(quiet)
+        for _ in range(20):
+            started, segment = detector.process(loud_music_like_signal)
+            self.assertFalse(started)
+            self.assertIsNone(segment)
+
+        self.assertFalse(detector._in_speech)
+
+    def test_classifier_receives_valid_pcm_and_can_start_speech(self):
+        detector = VoiceActivityDetector(
+            speech_classifier=self.AcceptSpeech()
+        )
+        quiet = frame_with_level(0)
+        loud_frame = frame_with_level(3500)
+
+        for _ in range(36):
+            detector.process(quiet)
+        started = False
+        for _ in range(10):
+            did_start, _ = detector.process(loud_frame)
+            started = started or did_start
+
+        self.assertTrue(started)
+        self.assertTrue(detector.speech_filter_available)
 
 
 if __name__ == "__main__":
