@@ -1,9 +1,20 @@
+import base64
 import ctypes
 import os
 import re
 import unicodedata
 
-from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QBuffer,
+    QIODevice,
+    QObject,
+    QThread,
+    Qt,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -21,6 +32,7 @@ from PySide6.QtWidgets import (
 from brain.llm_client import AssistantReply, LLMClient
 from memory.conversation_store import ConversationStore
 from memory.semantic_store import SemanticMemoryStore
+from tools.screen_capture import DEFAULT_SCREEN_QUESTION, extract_screen_question
 from tools.launcher import (
     execute_launch,
     is_launch_command,
@@ -52,6 +64,30 @@ class ReplyWorker(QObject):
         try:
             self.finished.emit(
                 self.client.reply(self.history, self.memory_context)
+            )
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class VisionWorker(QObject):
+    finished = Signal(str)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        client: LLMClient,
+        image_data_uri: str,
+        question: str,
+    ) -> None:
+        super().__init__()
+        self.client = client
+        self.image_data_uri = image_data_uri
+        self.question = question
+
+    def run(self) -> None:
+        try:
+            self.finished.emit(
+                self.client.analyze_image(self.image_data_uri, self.question)
             )
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -216,11 +252,21 @@ class MainWindow(QMainWindow):
         header_titles.addWidget(title)
         header_titles.addWidget(subtitle)
 
-        version_pill = QLabel("WINDOWS  •  v0.6.0")
+        self.screen_button = QPushButton("◎  Analisar tela")
+        self.screen_button.setObjectName("screenButton")
+        self.screen_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.screen_button.setToolTip(
+            "Captura a tela principal após confirmação e pede análise à Groq."
+        )
+        self.screen_button.clicked.connect(self.request_screen_analysis)
+
+        version_pill = QLabel("WINDOWS  •  v0.7.0")
         version_pill.setObjectName("versionPill")
         version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addLayout(header_titles)
         header_layout.addStretch(1)
+        header_layout.addWidget(self.screen_button)
+        header_layout.addSpacing(10)
         header_layout.addWidget(version_pill)
         work_layout.addWidget(header)
 
@@ -407,6 +453,16 @@ class MainWindow(QMainWindow):
                 color: #d8cafa; background: #292647;
                 border: 1px solid #49416c; border-radius: 10px;
                 padding: 8px 12px; font-size: 8pt; font-weight: 700;
+            }
+
+            QPushButton#screenButton {
+                color: #e4dafa; background: #252744;
+                border: 1px solid #51466f; border-radius: 10px;
+                padding: 8px 13px; font-size: 8pt; font-weight: 700;
+            }
+            QPushButton#screenButton:hover { background: #363053; }
+            QPushButton#screenButton:disabled {
+                color: #77738d; background: #23263b;
             }
             QScrollArea#chatScroll { background: #0c1020; border: none; }
             QWidget#chatContent { background: #0c1020; }
@@ -779,6 +835,143 @@ class MainWindow(QMainWindow):
 
         return False
 
+    def request_screen_analysis(self) -> None:
+        self._begin_screen_analysis(
+            DEFAULT_SCREEN_QUESTION,
+            user_message="Analise minha tela.",
+            record_user_message=True,
+        )
+
+    def _begin_screen_analysis(
+        self,
+        question: str,
+        user_message: str,
+        record_user_message: bool,
+    ) -> None:
+        if self.thread is not None:
+            return
+
+        if record_user_message:
+            self.history.append({"role": "user", "content": user_message})
+            self._append_message("user", user_message)
+            self._save_history()
+
+        choice = QMessageBox.question(
+            self,
+            "Permitir análise da tela?",
+            "A Niki vai ocultar a própria janela por um instante, capturar "
+            "a tela principal e enviar a imagem à Groq usando o modelo "
+            "qwen/qwen3.8-27b. A captura pode mostrar conversas, notificações "
+            "ou dados particulares. Feche ou oculte informações que não queira "
+            "compartilhar. A Niki não grava a captura em arquivo local. "
+            "Deseja continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if choice != QMessageBox.StandardButton.Yes:
+            if record_user_message:
+                self._save_local_assistant_message(
+                    "Tudo bem. Não capturei nem enviei nenhuma imagem."
+                )
+            else:
+                self._save_local_assistant_message(
+                    "Não capturei nem enviei nenhuma imagem."
+                )
+            return
+
+        self._pending_screen_question = question.strip() or DEFAULT_SCREEN_QUESTION
+        self._screen_was_maximized = self.isMaximized()
+        self.send_button.setEnabled(False)
+        self.screen_button.setEnabled(False)
+        self.message_input.setEnabled(False)
+        self._append_message(
+            "notice",
+            "Captura autorizada. Vou ocultar esta janela por um instante "
+            "e analisar somente a tela principal.",
+        )
+        self.hide()
+        QTimer.singleShot(450, self._capture_primary_screen)
+
+    def _restore_window_after_capture(self) -> None:
+        if getattr(self, "_screen_was_maximized", False):
+            self.showMaximized()
+        else:
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _capture_primary_screen(self) -> None:
+        try:
+            screen = QGuiApplication.primaryScreen()
+            if screen is None:
+                raise RuntimeError("Não encontrei a tela principal do Windows.")
+
+            image = screen.grabWindow(0).toImage()
+            if image.isNull():
+                raise RuntimeError("O Windows não retornou uma captura válida.")
+
+            if image.width() > 1600 or image.height() > 1600:
+                image = image.scaled(
+                    1600,
+                    1600,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            image = image.convertToFormat(QImage.Format.Format_RGB32)
+
+            image_bytes = QByteArray()
+            buffer = QBuffer(image_bytes)
+            if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
+                raise RuntimeError("Não consegui preparar a imagem para envio.")
+            try:
+                if not image.save(buffer, "JPEG", 82):
+                    raise RuntimeError("Não consegui compactar a captura.")
+            finally:
+                buffer.close()
+
+            raw_image = bytes(image_bytes)
+            if not raw_image:
+                raise RuntimeError("A captura ficou vazia.")
+            if len(raw_image) > 18 * 1024 * 1024:
+                raise RuntimeError(
+                    "A captura ficou maior que o limite seguro de envio."
+                )
+
+            encoded = base64.b64encode(raw_image).decode("ascii")
+            image_data_uri = "data:image/jpeg;base64," + encoded
+            question = self._pending_screen_question
+
+            self._restore_window_after_capture()
+
+            if self.client is None:
+                self.client = LLMClient()
+
+            self.thread = QThread(self)
+            self.worker = VisionWorker(
+                self.client,
+                image_data_uri,
+                question,
+            )
+            self.worker.moveToThread(self.thread)
+            self.thread.started.connect(self.worker.run)
+            self.worker.finished.connect(self.on_reply)
+            self.worker.failed.connect(self.on_error)
+            self.worker.finished.connect(self.thread.quit)
+            self.worker.failed.connect(self.thread.quit)
+            self.thread.finished.connect(self.on_thread_finished)
+            self.thread.start()
+
+            # Release this local reference; the worker owns the request payload.
+            del image_data_uri
+            del encoded
+            del raw_image
+        except Exception as exc:
+            if not self.isVisible():
+                self._restore_window_after_capture()
+            self.on_error(f"Não consegui analisar a tela: {exc}")
+            self.on_thread_finished()
+
     def send_message(self) -> None:
         text = self.message_input.text().strip()
         if not text or self.thread is not None:
@@ -788,6 +981,15 @@ class MainWindow(QMainWindow):
         self.history.append({"role": "user", "content": text})
         self._append_message("user", text)
         self._save_history()
+
+        screen_question = extract_screen_question(text)
+        if screen_question is not None:
+            self._begin_screen_analysis(
+                screen_question,
+                user_message=text,
+                record_user_message=False,
+            )
+            return
 
         if self._handle_memory_command(text):
             return
@@ -947,7 +1149,9 @@ class MainWindow(QMainWindow):
 
     def on_thread_finished(self) -> None:
         self.thread = None
+        self.worker = None
         self.send_button.setEnabled(True)
+        self.screen_button.setEnabled(True)
         self.message_input.setEnabled(True)
         self.message_input.setFocus()
 
