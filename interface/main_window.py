@@ -48,7 +48,6 @@ from tools.audio import (
 )
 from tools.screen_capture import (
     DEFAULT_SCREEN_QUESTION,
-    VIDEO_IDENTIFICATION_PROMPT,
     extract_screen_question,
     extract_screen_video_request,
 )
@@ -511,7 +510,7 @@ class MainWindow(QMainWindow):
         self.screen_button.setObjectName("screenButton")
         self.screen_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.screen_button.setToolTip(
-            "Captura a tela principal após confirmação e pede análise à Groq."
+            "Captura a tela após seu pedido explícito; permissões podem evitar confirmação repetida."
         )
         self.screen_button.clicked.connect(self.request_screen_analysis)
 
@@ -523,7 +522,7 @@ class MainWindow(QMainWindow):
         )
         self.voice_toggle_button.clicked.connect(self._toggle_voice_output)
 
-        version_pill = QLabel("WINDOWS  •  v0.9.0")
+        version_pill = QLabel("WINDOWS  •  v0.10.0")
         version_pill.setObjectName("versionPill")
         version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addLayout(header_titles)
