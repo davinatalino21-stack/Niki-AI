@@ -32,6 +32,8 @@ BLOCKED_PATTERNS = [
     re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I),
     re.compile(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b"),
     re.compile(r"\b(?:moro em|resido em|meu endereço|meu endereco|rua|avenida|cep|coordenadas|latitude|longitude)\b", re.I),
+    re.compile(r"\b(?:tenho \d{1,2} anos|minha idade|data de nascimento|anivers[aá]rio|estudo na|minha escola|meu col[eé]gio)\b", re.I),
+    re.compile(r"\b(?:conta banc[aá]ria|cart[aã]o de cr[eé]dito|chave pix|sal[aá]rio|renda mensal|d[ií]vida)\b", re.I),
     re.compile(
         r"\b(?:diagn[oó]stic[oa]|doen[cç]a|medica[cç][aã]o|rem[eé]dio|terapia|"
         r"depress[aã]o|ansiedade|sa[uú]de mental|tratamento m[eé]dico|"
