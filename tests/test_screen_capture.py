@@ -2,7 +2,8 @@ import unittest
 
 from tools.screen_capture import (
     DEFAULT_SCREEN_QUESTION,
-    extract_screen_question,\n    extract_screen_video_request,
+    extract_screen_question,
+    extract_screen_video_request,
 )
 
 
@@ -25,6 +26,11 @@ class ScreenCaptureCommandTests(unittest.TestCase):
         result = extract_screen_video_request("Abre aquele vídeo ali")
         self.assertIsNotNone(result)
         self.assertIn("found", result)
+
+    def test_contextual_video_without_accent_is_recognized(self):
+        self.assertIsNotNone(
+            extract_screen_video_request("Abre esse video")
+        )
 
     def test_video_command_without_screen_reference_is_not_contextual(self):
         self.assertIsNone(
