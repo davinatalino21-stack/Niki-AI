@@ -10,7 +10,7 @@ O Niki possui:
 - Interface desktop PySide6 com tema sakura noturno.
 - Histórico de conversa em `data/conversation.json`.
 - Memórias semânticas independentes em `data/niki_memory.sqlite3` (SQLite).
-- Recuperação de até cinco memórias relevantes para enriquecer cada resposta.
+- Recuperação local das até cinco memórias com maior correspondência de palavras com a mensagem atual (a busca ainda não usa embeddings).
 - Extração de fatos duradouros, preferências e projetos explicitamente mencionados pelo usuário.
 - Comandos para consultar, salvar, corrigir e apagar memórias.
 - Abertura de aplicativos e sites permitidos, com confirmação para sugestões implícitas.
