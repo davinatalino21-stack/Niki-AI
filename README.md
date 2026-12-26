@@ -4,9 +4,13 @@ Assistente virtual pessoal para Windows, com interface desktop, chat por texto e
 
 ## Estado atual
 
-**Versão:** 0.1 — fundação do projeto.
+**Versão:** 0.2 — chat com histórico persistente.
 
-Esta primeira versão prepara a estrutura e uma interface de chat. Ainda não executa comandos no computador. A automação será adicionada gradualmente, com permissões explícitas, registro de ações e confirmação para operações importantes.
+O Niki salva as mensagens localmente em `data/conversation.json` e restaura o histórico quando é aberto novamente. O arquivo usa JSON versionado e é gravado por meio de um arquivo temporário para reduzir o risco de corrupção durante a gravação.
+
+O histórico completo fica no computador. Para gerar uma resposta, o Niki envia ao provedor de IA as últimas 40 mensagens da conversa, além das instruções do assistente. A memória semântica (extração de fatos, preferências e resumos) ainda não está implementada.
+
+Esta versão ainda não executa comandos no computador. A automação será adicionada gradualmente, com permissões explícitas, registro de ações e confirmação para operações importantes.
 
 ## Requisitos
 
@@ -31,6 +35,10 @@ Edite o arquivo `.env` e configure `OPENAI_API_KEY` e `MODEL_NAME`. Para provedo
 python main.py
 ```
 
+## Onde a memória fica salva
+
+Por padrão, o histórico fica em `data/conversation.json`. A pasta `data/` é ignorada pelo Git, portanto as conversas locais não devem ser enviadas ao repositório. Para apagar a memória, feche o Niki e apague esse arquivo manualmente.
+
 ## Estrutura
 
 - `core/`: coordenação e regras do assistente
@@ -51,8 +59,8 @@ python main.py
 
 ## Próximas etapas
 
-1. Chat desktop funcional.
-2. Memória de conversas.
+1. Chat desktop com histórico persistente.
+2. Memória semântica para recuperar informações importantes.
 3. Ferramentas limitadas para abrir aplicativos e consultar informações do sistema.
 4. Captura de tela sob solicitação.
 5. Voz e interface sobreposta.
