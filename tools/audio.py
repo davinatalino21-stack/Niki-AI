@@ -42,11 +42,12 @@ def pcm16_to_wav(
 
 
 class VoiceActivityDetector:
-    """Adaptive energy-based VAD for 30 ms mono PCM frames.
+    """Adaptive energy + WebRTC speech detector for 30 ms mono PCM frames.
 
-    The detector estimates the room's noise floor, applies separate start and
-    continuation thresholds, and requires two consecutive frames to reject
-    isolated clicks. Audio is held only in memory.
+    Energy thresholds cheaply reject silence; WebRTC VAD then distinguishes
+    speech-like frames from many non-speech sounds, including much background
+    music. The WebRTC dependency is optional at runtime, with energy-only
+    fallback. Audio is held only in memory.
     """
 
     def __init__(
@@ -63,6 +64,18 @@ class VoiceActivityDetector:
         self.minimum_voiced_frames = max(1, minimum_voiced_frames)
         self.maximum_segment_frames = max(1, maximum_segment_frames)
         self.start_confirmation_frames = max(1, start_confirmation_frames)
+        self._speech_classifier = speech_classifier
+        if self._speech_classifier is None and use_webrtcvad:
+            try:
+                import webrtcvad
+
+                self._speech_classifier = webrtcvad.Vad(
+                    max(0, min(3, int(webrtc_mode)))
+                )
+            except ImportError:
+                # Keep the app usable if dependencies were not reinstalled yet.
+                self._speech_classifier = None
+        self.speech_filter_available = self._speech_classifier is not None
         self._pre_roll = deque(maxlen=max(1, pre_roll_frames))
         self._calibration_levels: list[float] = []
         self._noise_floor = 20.0
@@ -88,6 +101,20 @@ class VoiceActivityDetector:
             self._noise_floor + 30.0,
         )
         return start_threshold, min(start_threshold, continue_threshold)
+
+    def _is_speech_frame(self, pcm_frame: bytes, energy_voiced: bool) -> bool:
+        if not energy_voiced:
+            return False
+        if self._speech_classifier is None:
+            return True
+
+        try:
+            return bool(self._speech_classifier.is_speech(pcm_frame, SAMPLE_RATE))
+        except Exception:
+            # An unexpected VAD error should not permanently disable the call.
+            self._speech_classifier = None
+            self.speech_filter_available = False
+            return True
 
     def _reset_segment(self) -> None:
         self._speech_hits = 0
@@ -122,7 +149,8 @@ class VoiceActivityDetector:
 
         start_threshold, continue_threshold = self._thresholds()
         threshold = continue_threshold if self._in_speech else start_threshold
-        voiced = level >= threshold
+        energy_voiced = level >= threshold
+        voiced = self._is_speech_frame(pcm_frame, energy_voiced)
 
         if not self._in_speech:
             if voiced:
