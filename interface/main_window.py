@@ -469,7 +469,7 @@ class MainWindow(QMainWindow):
         status_layout.setSpacing(5)
         status_top = QLabel("●  SISTEMA PRONTO")
         status_top.setObjectName("statusOnline")
-        status_detail = QLabel("さくらの夜  •  v0.9.0")
+        status_detail = QLabel("さくらの夜  •  v0.10.0")
         status_detail.setObjectName("statusDetail")
         status_layout.addWidget(status_top)
         status_layout.addWidget(status_detail)
@@ -1137,13 +1137,6 @@ class MainWindow(QMainWindow):
             return True
 
         return False
-
-    def request_screen_analysis(self) -> None:
-        self._begin_screen_analysis(
-            DEFAULT_SCREEN_QUESTION,
-            user_message="Analise minha tela.",
-            record_user_message=True,
-        )
 
     def open_permissions_dialog(self) -> None:
         dialog = QDialog(self)
