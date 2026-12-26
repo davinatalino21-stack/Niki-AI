@@ -11,7 +11,7 @@ import webbrowser
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 
 from config import DATA_DIR
 
@@ -194,3 +194,18 @@ def launch_request_from_id(target_id: str) -> LaunchRequest | None:
         return LaunchRequest("website", name, url)
 
     return None
+
+
+def youtube_search_request(video_title: str) -> LaunchRequest:
+    """Build a search URL on the fixed YouTube host from a visible video title."""
+    if not isinstance(video_title, str):
+        raise ValueError("O título do vídeo não é válido.")
+    title = " ".join(video_title.split()).strip()
+    if not 3 <= len(title) <= 180:
+        raise ValueError("Não consegui identificar um título de vídeo confiável.")
+    query = quote_plus(title)
+    return LaunchRequest(
+        "website",
+        "Busca de vídeo no YouTube",
+        f"https://www.youtube.com/results?search_query={query}",
+    )
