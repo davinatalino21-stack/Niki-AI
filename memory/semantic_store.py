@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 import sqlite3
 import unicodedata
+from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -79,8 +81,20 @@ class SemanticMemoryStore:
         connection.row_factory = sqlite3.Row
         return connection
 
+    @contextmanager
+    def _session(self) -> Iterator[sqlite3.Connection]:
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        with self._session() as connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS memories (
@@ -152,7 +166,7 @@ class SemanticMemoryStore:
         normalized_key = _normalize(key)
         now = datetime.now(timezone.utc).isoformat()
 
-        with self._connect() as connection:
+        with self._session() as connection:
             existing = connection.execute(
                 """
                 SELECT id, memory_value FROM memories
@@ -203,7 +217,7 @@ class SemanticMemoryStore:
         if reason:
             return None, reason
 
-        with self._connect() as connection:
+        with self._session() as connection:
             connection.execute(
                 "UPDATE memories SET memory_value = ?, updated_at = ? WHERE id = ?",
                 (value.strip(), datetime.now(timezone.utc).isoformat(), memory_id),
@@ -224,14 +238,14 @@ class SemanticMemoryStore:
         )
 
     def get(self, memory_id: int) -> Memory | None:
-        with self._connect() as connection:
+        with self._session() as connection:
             row = connection.execute(
                 "SELECT * FROM memories WHERE id = ?", (memory_id,)
             ).fetchone()
         return self._from_row(row)
 
     def list_recent(self, limit: int = 40) -> list[Memory]:
-        with self._connect() as connection:
+        with self._session() as connection:
             rows = connection.execute(
                 "SELECT * FROM memories ORDER BY updated_at DESC, id DESC LIMIT ?",
                 (max(1, min(limit, 100)),),
@@ -263,14 +277,14 @@ class SemanticMemoryStore:
         return [memory for _, memory in scored[: max(1, min(limit, 20))]]
 
     def delete(self, memory_id: int) -> bool:
-        with self._connect() as connection:
+        with self._session() as connection:
             cursor = connection.execute(
                 "DELETE FROM memories WHERE id = ?", (memory_id,)
             )
         return cursor.rowcount > 0
 
     def clear(self) -> int:
-        with self._connect() as connection:
+        with self._session() as connection:
             cursor = connection.execute("DELETE FROM memories")
         return max(0, cursor.rowcount)
 
