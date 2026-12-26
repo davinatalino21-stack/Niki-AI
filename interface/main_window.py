@@ -11,6 +11,11 @@ from PySide6.QtWidgets import (
 )
 
 from brain.llm_client import LLMClient
+from memory.conversation_store import ConversationStore
+
+# Keep the local archive complete, but send only the latest messages to the
+# model so the prompt does not grow without limit.
+MAX_CONTEXT_MESSAGES = 40
 
 
 class ReplyWorker(QObject):
@@ -35,7 +40,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Niki — Assistente pessoal")
         self.resize(850, 620)
 
-        self.history: list[dict[str, str]] = []
+        self.store = ConversationStore()
+        self.history = self.store.load()
         self.client: LLMClient | None = None
         self.thread: QThread | None = None
 
@@ -44,12 +50,20 @@ class MainWindow(QMainWindow):
 
         heading = QLabel("Niki")
         heading.setStyleSheet("font-size: 26px; font-weight: 600;")
-        subtitle = QLabel("Seu assistente pessoal para Windows")
+        subtitle = QLabel("Seu assistente pessoal para Windows • histórico salvo localmente")
         subtitle.setStyleSheet("color: #888;")
 
         self.chat = QTextBrowser()
         self.chat.setOpenExternalLinks(True)
         self.chat.setPlaceholderText("Suas conversas aparecerão aqui.")
+
+        for message in self.history:
+            self._append_message(message["role"], message["content"])
+
+        if self.history:
+            self.chat.append(
+                "<hr><span style='color:#888;'><i>Histórico anterior restaurado.</i></span>"
+            )
 
         input_row = QHBoxLayout()
         self.message_input = QLineEdit()
@@ -74,7 +88,9 @@ class MainWindow(QMainWindow):
 
         self.message_input.clear()
         self.history.append({"role": "user", "content": text})
-        self.chat.append(f"<b>Você:</b> {self._escape(text)}")
+        self._append_message("user", text)
+        self._save_history()
+
         self.send_button.setEnabled(False)
         self.message_input.setEnabled(False)
 
@@ -82,7 +98,8 @@ class MainWindow(QMainWindow):
             if self.client is None:
                 self.client = LLMClient()
             self.thread = QThread(self)
-            self.worker = ReplyWorker(self.client, self.history.copy())
+            recent_history = self.history[-MAX_CONTEXT_MESSAGES:]
+            self.worker = ReplyWorker(self.client, recent_history.copy())
             self.worker.moveToThread(self.thread)
             self.thread.started.connect(self.worker.run)
             self.worker.finished.connect(self.on_reply)
@@ -93,10 +110,12 @@ class MainWindow(QMainWindow):
             self.thread.start()
         except Exception as exc:
             self.on_error(str(exc))
+            self.on_thread_finished()
 
     def on_reply(self, answer: str) -> None:
         self.history.append({"role": "assistant", "content": answer})
-        self.chat.append(f"<b>Niki:</b> {self._escape(answer)}")
+        self._append_message("assistant", answer)
+        self._save_history()
 
     def on_error(self, error: str) -> None:
         self.chat.append(
@@ -108,6 +127,19 @@ class MainWindow(QMainWindow):
         self.send_button.setEnabled(True)
         self.message_input.setEnabled(True)
         self.message_input.setFocus()
+
+    def _save_history(self) -> None:
+        try:
+            self.store.save(self.history)
+        except OSError as exc:
+            self.chat.append(
+                "<span style='color:#c80;'><b>Aviso:</b> "
+                f"não foi possível salvar o histórico: {self._escape(str(exc))}</span>"
+            )
+
+    def _append_message(self, role: str, content: str) -> None:
+        label = "Você" if role == "user" else "Niki"
+        self.chat.append(f"<b>{label}:</b> {self._escape(content)}")
 
     @staticmethod
     def _escape(value: str) -> str:
