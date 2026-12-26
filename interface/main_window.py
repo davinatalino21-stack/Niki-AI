@@ -564,7 +564,7 @@ class MainWindow(QMainWindow):
         plain = "".join(
             char for char in decomposed if not unicodedata.combining(char)
         )
-        return re.sub(r"\s+", " ", plain).strip()
+        return re.sub(r"\s+", " ", plain).strip(" \t\r\n?.!;,:")
 
     def _save_local_assistant_message(self, content: str) -> None:
         self.history.append({"role": "assistant", "content": content})
@@ -866,12 +866,16 @@ class MainWindow(QMainWindow):
         )
         saved_count = 0
         for candidate in candidates[:4]:
-            memory, reason, changed = self.memory_store.save(
-                candidate.category,
-                candidate.key,
-                candidate.value,
-                source_text=latest_user_message,
-            )
+            try:
+                memory, reason, changed = self.memory_store.save(
+                    candidate.category,
+                    candidate.key,
+                    candidate.value,
+                    source_text=latest_user_message,
+                )
+            except Exception:
+                # Memory storage must never prevent the assistant from replying.
+                continue
             if memory is not None and changed:
                 saved_count += 1
                 self._append_message(
