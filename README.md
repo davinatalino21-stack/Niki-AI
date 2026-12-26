@@ -4,7 +4,7 @@ Assistente virtual pessoal para Windows, com identidade visual japonesa contempo
 
 ## Estado atual
 
-**Versão:** 0.10.0 — comandos contextuais por voz e permissões configuráveis.
+**Versão:** 0.11.0 — filtro de fala humana para chamadas de voz.
 
 O Niki possui:
 - Interface desktop PySide6 com tema sakura noturno.
@@ -13,7 +13,7 @@ O Niki possui:
 - Abertura de aplicativos e sites permitidos; sugestões indiretas exigem confirmação.
 - Análise da tela principal somente após pedido explícito; a confirmação pode ser dispensada com autorização salva.
 - Entrada por voz rápida com gravação de 10 segundos no botão **Falar · 10s**.
-- Chamadas de voz contínuas com detecção automática de fala e resposta falada.
+- Chamadas de voz contínuas com detecção automática de fala, filtro local WebRTC VAD e resposta falada.
 - Comandos contextuais: ao dizer “abre aquele vídeo ali”, a Niki pode analisar a tela sob demanda, identificar um título visível e abrir uma busca no YouTube.
 - Interrupção da resposta falada quando o usuário começa a falar.
 - Respostas faladas usando a voz do Windows, com controle para ligar/desligar.
@@ -49,7 +49,7 @@ downloads, exclusão de arquivos ou alterações no computador.
 4. A resposta é reproduzida pela voz local do Windows. Você pode começar a falar durante a resposta para interrompê-la.
 5. Clique em **Encerrar chamada** para desligar o microfone.
 
-A detecção de fala ajusta os limites ao ruído ambiente, usa um limite mais baixo para manter uma frase já iniciada e aguarda cerca de 0,66 segundo de silêncio para encerrar o trecho. Dois quadros consecutivos ajudam a ignorar estalos isolados. É uma implementação leve, não um sistema profissional de cancelamento de ruído; ambientes muito ruidosos ainda podem prejudicar o reconhecimento. O uso de fones é recomendado: sem eles, o microfone pode captar a voz reproduzida pela própria Niki e interrompê-la.
+A detecção combina limites de volume adaptados ao ruído ambiente com o WebRTC VAD local, no modo 2 de filtragem. O filtro verifica se cada quadro parece conter fala antes de iniciar ou continuar um trecho; isso reduz disparos provocados por música e outros sons, sem enviar áudio adicional para classificação. Dois quadros consecutivos também ajudam a ignorar sons isolados, e a Niki aguarda cerca de 0,66 segundo de silêncio para encerrar o trecho. Música com voz ou sons muito parecidos com fala ainda podem passar pelo filtro; nenhum detector garante separação perfeita. O processamento é leve e não é um sistema profissional de cancelamento de ruído. O uso de fones continua recomendado, especialmente para evitar que o microfone capte a voz reproduzida pela própria Niki.
 
 O microfone permanece ativo somente enquanto a chamada está aberta e após a confirmação explícita. O áudio é segmentado e mantido em memória, sem gravação em arquivo local. Cada trecho reconhecido é enviado à Groq para transcrição em português usando `whisper-large-v3-turbo`; o texto transcrito segue para o modelo definido em `.env`. A resposta falada é sintetizada localmente pelo Windows. Para encerrar a captura, clique em **Encerrar chamada**.
 
@@ -114,5 +114,5 @@ python -m unittest discover -s tests -v
 - Sugestões implícitas exigem confirmação.
 - Captura da tela exige pedido explícito; a confirmação pode ser dispensada por autorização persistente e revogável.
 - A chamada de voz exige confirmação, mantém o microfone ativo apenas enquanto a chamada está aberta e pode ser encerrada pelo usuário.
-- Áudio da chamada é processado em memória; trechos de fala são enviados à Groq para transcrição, sem gravação local.
+- A detecção de fala acontece localmente com WebRTC VAD; o áudio da chamada é processado em memória e somente os trechos detectados são enviados à Groq para transcrição, sem gravação local.
 - A análise de tela também envia a captura ao provedor configurado para processamento.
