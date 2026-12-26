@@ -1,58 +1,57 @@
 # Niki AI
 
-Assistente virtual pessoal para Windows, com identidade visual inspirada na estética japonesa contemporânea, chat por texto e automação controlada do computador.
+Assistente virtual pessoal para Windows, com identidade visual japonesa contemporânea, chat, automação controlada e memória local inteligente.
 
 ## Estado atual
 
-**Versão:** 0.5.0 — interpretação de intenções e sugestões de ações com confirmação.
+**Versão:** 0.6.0 — memórias semânticas locais, recuperação contextual e comandos de gerenciamento.
 
 O Niki possui:
-- Interface desktop em PySide6 com tema noturno e identidade visual própria.
-- Histórico persistente em \`data/conversation.json\`.
-- Integração com provedores compatíveis com a API da OpenAI.
-- Interpretação estruturada de mensagens para sugerir a abertura de aplicativos e sites permitidos.
-- Confirmação explícita antes de executar ações sugeridas pela IA.
-- Abertura direta de destinos permitidos quando o usuário dá um comando explícito.
-- Registro local de tentativas de abertura em \`data/actions.jsonl\`.
+- Interface desktop PySide6 com tema sakura noturno.
+- Histórico de conversa em `data/conversation.json`.
+- Memórias semânticas independentes em `data/niki_memory.sqlite3` (SQLite).
+- Recuperação de até cinco memórias relevantes para enriquecer cada resposta.
+- Extração de fatos duradouros, preferências e projetos explicitamente mencionados pelo usuário.
+- Comandos para consultar, salvar, corrigir e apagar memórias.
+- Abertura de aplicativos e sites permitidos, com confirmação para sugestões implícitas.
 
-### Exemplos de linguagem natural
+## Gerenciar memórias
 
-- "Preciso fazer uma conta" → pode sugerir abrir a Calculadora.
-- "Quero assistir alguma coisa" → pode sugerir abrir o YouTube.
-- "Preciso anotar uma ideia" → pode sugerir abrir o Bloco de Notas.
+- `mostrar memórias` ou `o que você lembra de mim?`
+- `lembre que prefiro explicações passo a passo`
+- `corrija memória #ID para novo texto`
+- `esqueça memória #ID`
+- `esqueça memória sobre [assunto]`
+- `apague todas as memórias` (sempre pede confirmação)
 
-Para sugestões implícitas, o Niki sempre pergunta antes de abrir. Se a intenção estiver ambígua, a resposta deve pedir esclarecimento em vez de executar uma ação.
+As memórias são separadas do histórico. Apagar todas as memórias não apaga a conversa.
 
-### Destinos permitidos
+## Privacidade
 
-Aplicativos: Calculadora, Bloco de Notas, Paint, Explorador de Arquivos, Gerenciador de Tarefas e navegador padrão.
+As memórias são armazenadas em SQLite local, dentro da pasta `data/`, ignorada pelo Git. A aplicação tenta evitar a retenção de credenciais, senhas, chaves de API, tokens, dados de contato, localização precisa, idade, dados escolares e categorias sensíveis como saúde, religião, política, raça, etnia e orientação sexual.
 
-Sites por nome: Google, YouTube, GitHub, Gmail, ChatGPT, Roblox e Wikipedia. Comando explícito também pode fornecer um endereço HTTP/HTTPS.
+Memórias relevantes podem ser incluídas no contexto enviado ao provedor de IA para produzir respostas contextualizadas. O histórico recente também continua sendo enviado conforme a configuração atual.
 
-O modelo retorna uma resposta estruturada. A aplicação valida o destino contra uma lista fixa local; o modelo não pode fornecer comandos, caminhos de executáveis ou URLs arbitrárias para a ferramenta. Nenhum texto gerado pela IA é executado no terminal.
+O modelo propõe memórias somente a partir da última mensagem do usuário. A aplicação valida categoria, tamanho, conteúdo sensível e correspondência textual antes de salvar. Essa filtragem é uma proteção conservadora, não uma garantia de classificação perfeita. Você pode revisar e apagar tudo com os comandos acima.
 
 ## Configuração e execução
 
-Configure \`OPENAI_API_KEY\`, \`OPENAI_BASE_URL\` e \`MODEL_NAME\` no arquivo local \`.env\`, então execute:
+Configure `OPENAI_API_KEY`, `OPENAI_BASE_URL` e `MODEL_NAME` no arquivo local `.env`, então execute:
 
-\`\`\`powershell
+```powershell
 python main.py
-\`\`\`
-
-## Dados locais
-
-O histórico fica em \`data/conversation.json\` e o registro de ações em \`data/actions.jsonl\`. A pasta \`data/\` é ignorada pelo Git.
+```
 
 ## Testes
 
-\`\`\`powershell
+```powershell
 python -m unittest discover -s tests -v
-\`\`\`
+```
 
-## Segurança
+## Segurança das ferramentas
 
 - Não executa comandos arbitrários do terminal.
 - Não acessa arquivos fora das pastas autorizadas.
 - Não instala, apaga, envia ou publica conteúdo.
-- Sugestões implícitas exigem confirmação; negar significa que nada é aberto.
+- Sugestões implícitas exigem confirmação.
 - Somente destinos fixos da lista local podem ser abertos pela IA.
