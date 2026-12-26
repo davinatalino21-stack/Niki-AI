@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -15,20 +16,22 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from brain.llm_client import LLMClient
+from brain.llm_client import AssistantReply, LLMClient
 from memory.conversation_store import ConversationStore
 from tools.launcher import (
     execute_launch,
     is_launch_command,
+    launch_request_from_id,
     parse_launch_request,
     record_action,
 )
 
 MAX_CONTEXT_MESSAGES = 40
+SUGGESTION_CONFIDENCE_THRESHOLD = 0.70
 
 
 class ReplyWorker(QObject):
-    finished = Signal(str)
+    finished = Signal(object)
     failed = Signal(str)
 
     def __init__(self, client: LLMClient, history: list[dict[str, str]]) -> None:
@@ -91,7 +94,6 @@ class MainWindow(QMainWindow):
             set_attribute.restype = ctypes.c_long
             hwnd = ctypes.c_void_p(int(self.winId()))
 
-            # DWMWA_USE_IMMERSIVE_DARK_MODE: 20 on recent Windows, 19 fallback.
             dark_mode = ctypes.c_int(1)
             result = set_attribute(
                 hwnd, 20, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode)
@@ -101,11 +103,10 @@ class MainWindow(QMainWindow):
                     hwnd, 19, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode)
                 )
 
-            # Windows 11 caption, text and border colors use COLORREF (0x00BBGGRR).
             native_colors = {
-                35: 0x002B1710,  # DWMWA_CAPTION_COLOR: #10172b
-                36: 0x00FFEFF1,  # DWMWA_TEXT_COLOR: #f1efff
-                34: 0x00492D25,  # DWMWA_BORDER_COLOR: #252d49
+                35: 0x002B1710,
+                36: 0x00FFEFF1,
+                34: 0x00492D25,
             }
             for attribute, color in native_colors.items():
                 value = ctypes.c_int(color)
@@ -113,7 +114,6 @@ class MainWindow(QMainWindow):
                     hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)
                 )
         except (AttributeError, OSError):
-            # Older Windows versions may not expose all DWM attributes.
             pass
 
     def _build_interface(self) -> None:
@@ -123,7 +123,6 @@ class MainWindow(QMainWindow):
         root_layout.setContentsMargins(0, 0, 0, 0)
         root_layout.setSpacing(0)
 
-        # Left identity panel
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(238)
@@ -158,14 +157,10 @@ class MainWindow(QMainWindow):
         side_layout.addSpacing(12)
 
         memory_card = self._sidebar_card(
-            "◈",
-            "MEMÓRIA LOCAL",
-            "Suas conversas ficam salvas neste PC.",
+            "◈", "MEMÓRIA LOCAL", "Suas conversas ficam salvas neste PC."
         )
         actions_card = self._sidebar_card(
-            "✦",
-            "AÇÕES AUTORIZADAS",
-            "Abertura controlada de apps e sites.",
+            "✦", "AÇÕES AUTORIZADAS", "Abertura controlada de apps e sites."
         )
         side_layout.addWidget(memory_card)
         side_layout.addSpacing(10)
@@ -179,13 +174,12 @@ class MainWindow(QMainWindow):
         status_layout.setSpacing(5)
         status_top = QLabel("●  SISTEMA PRONTO")
         status_top.setObjectName("statusOnline")
-        status_detail = QLabel("さくらの夜  •  v0.4.1")
+        status_detail = QLabel("さくらの夜  •  v0.5.0")
         status_detail.setObjectName("statusDetail")
         status_layout.addWidget(status_top)
         status_layout.addWidget(status_detail)
         side_layout.addWidget(sidebar_status)
 
-        # Main workspace
         workspace = QFrame()
         workspace.setObjectName("workspace")
         work_layout = QVBoxLayout(workspace)
@@ -210,7 +204,7 @@ class MainWindow(QMainWindow):
         header_titles.addWidget(title)
         header_titles.addWidget(subtitle)
 
-        version_pill = QLabel("WINDOWS  •  v0.4.1")
+        version_pill = QLabel("WINDOWS  •  v0.5.0")
         version_pill.setObjectName("versionPill")
         version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addLayout(header_titles)
@@ -218,7 +212,6 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(version_pill)
         work_layout.addWidget(header)
 
-        # Conversation scroll area
         self.chat_scroll = QScrollArea()
         self.chat_scroll.setObjectName("chatScroll")
         self.chat_scroll.setWidgetResizable(True)
@@ -235,7 +228,6 @@ class MainWindow(QMainWindow):
         self.chat_scroll.setWidget(self.chat_content)
         work_layout.addWidget(self.chat_scroll, 1)
 
-        # Message composer
         composer_zone = QFrame()
         composer_zone.setObjectName("composerZone")
         composer_layout = QVBoxLayout(composer_zone)
@@ -321,7 +313,7 @@ class MainWindow(QMainWindow):
         description.setWordWrap(True)
 
         suggestions = QLabel(
-            "EXPERIMENTE:  “Abra a calculadora”   ·   “Abra o YouTube”"
+            "EXPERIMENTE:  “Preciso fazer uma conta”   ·   “Quero assistir a vídeos”"
         )
         suggestions.setObjectName("suggestionText")
         suggestions.setWordWrap(True)
@@ -348,229 +340,138 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(
             """
             QMainWindow, QWidget#appRoot {
-                background: #0c1020;
-                color: #eef0ff;
-                font-family: "Segoe UI";
-                font-size: 10pt;
+                background: #0c1020; color: #eef0ff;
+                font-family: "Segoe UI"; font-size: 10pt;
             }
             QFrame#sidebar {
-                background: #11172b;
-                border-right: 1px solid #252d49;
+                background: #11172b; border-right: 1px solid #252d49;
             }
             QLabel#brandMark {
                 color: #17152b;
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
                     stop:0 #f4b7cf, stop:1 #b8a8f4);
-                border-radius: 15px;
-                font-size: 22pt;
-                font-weight: 700;
+                border-radius: 15px; font-size: 22pt; font-weight: 700;
             }
             QLabel#brandName {
-                color: #f3f1ff;
-                font-size: 12pt;
-                font-weight: 800;
+                color: #f3f1ff; font-size: 12pt; font-weight: 800;
                 letter-spacing: 2px;
             }
             QLabel#brandSubtitle, QLabel#sectionLabel, QLabel#eyebrow,
             QLabel#composerHint {
-                color: #818ba9;
-                font-size: 8pt;
-                font-weight: 700;
+                color: #818ba9; font-size: 8pt; font-weight: 700;
                 letter-spacing: 1px;
             }
-            QLabel#sectionLabel {
-                color: #a7abc5;
-                font-size: 7.5pt;
-            }
+            QLabel#sectionLabel { color: #a7abc5; font-size: 7.5pt; }
             QFrame#sidebarCard {
-                background: #171f38;
-                border: 1px solid #293452;
+                background: #171f38; border: 1px solid #293452;
                 border-radius: 13px;
             }
             QLabel#sidebarCardIcon {
-                color: #e9a9c9;
-                font-size: 13pt;
-                font-weight: 700;
+                color: #e9a9c9; font-size: 13pt; font-weight: 700;
             }
             QLabel#sidebarCardTitle {
-                color: #d9dcef;
-                font-size: 8pt;
-                font-weight: 700;
+                color: #d9dcef; font-size: 8pt; font-weight: 700;
                 letter-spacing: 0.5px;
             }
-            QLabel#sidebarCardDetail {
-                color: #8993b1;
-                font-size: 8.5pt;
-            }
+            QLabel#sidebarCardDetail { color: #8993b1; font-size: 8.5pt; }
             QFrame#sidebarStatus {
-                background: #1b2940;
-                border: 1px solid #304b5a;
+                background: #1b2940; border: 1px solid #304b5a;
                 border-radius: 12px;
             }
             QLabel#statusOnline {
-                color: #9cdbbf;
-                font-size: 8pt;
-                font-weight: 700;
+                color: #9cdbbf; font-size: 8pt; font-weight: 700;
             }
-            QLabel#statusDetail {
-                color: #8794b1;
-                font-size: 8pt;
-            }
-            QFrame#workspace {
-                background: #0c1020;
-            }
+            QLabel#statusDetail { color: #8794b1; font-size: 8pt; }
+            QFrame#workspace { background: #0c1020; }
             QFrame#topHeader {
-                background: #10172b;
-                border-bottom: 1px solid #252d49;
+                background: #10172b; border-bottom: 1px solid #252d49;
             }
-            QLabel#eyebrow {
-                color: #d79bbb;
-                font-size: 7.5pt;
-            }
+            QLabel#eyebrow { color: #d79bbb; font-size: 7.5pt; }
             QLabel#pageTitle {
-                color: #f1efff;
-                font-size: 19pt;
-                font-weight: 700;
+                color: #f1efff; font-size: 19pt; font-weight: 700;
             }
-            QLabel#pageSubtitle {
-                color: #929bb8;
-                font-size: 9pt;
-            }
+            QLabel#pageSubtitle { color: #929bb8; font-size: 9pt; }
             QLabel#versionPill {
-                color: #d8cafa;
-                background: #292647;
-                border: 1px solid #49416c;
-                border-radius: 10px;
-                padding: 8px 12px;
-                font-size: 8pt;
-                font-weight: 700;
+                color: #d8cafa; background: #292647;
+                border: 1px solid #49416c; border-radius: 10px;
+                padding: 8px 12px; font-size: 8pt; font-weight: 700;
             }
-            QScrollArea#chatScroll {
-                background: #0c1020;
-                border: none;
-            }
-            QWidget#chatContent {
-                background: #0c1020;
-            }
-            QFrame#historyNote {
-                background: transparent;
-            }
+            QScrollArea#chatScroll { background: #0c1020; border: none; }
+            QWidget#chatContent { background: #0c1020; }
+            QFrame#historyNote { background: transparent; }
             QLabel#historyNoteText {
-                color: #818ba9;
-                font-size: 8pt;
-                font-weight: 700;
+                color: #818ba9; font-size: 8pt; font-weight: 700;
                 letter-spacing: 1px;
             }
             QFrame#messageAssistant {
-                background: #18213a;
-                border: 1px solid #2b3658;
+                background: #18213a; border: 1px solid #2b3658;
                 border-radius: 16px;
             }
             QFrame#messageUser {
-                background: #30284d;
-                border: 1px solid #554474;
+                background: #30284d; border: 1px solid #554474;
                 border-radius: 16px;
             }
             QFrame#messageNotice {
-                background: #332738;
-                border: 1px solid #74485f;
+                background: #332738; border: 1px solid #74485f;
                 border-radius: 14px;
             }
             QLabel#messageAuthorAssistant {
-                color: #e9a9c9;
-                font-size: 8pt;
-                font-weight: 700;
+                color: #e9a9c9; font-size: 8pt; font-weight: 700;
                 letter-spacing: 0.6px;
             }
             QLabel#messageAuthorUser {
-                color: #c6b6ff;
-                font-size: 8pt;
-                font-weight: 700;
+                color: #c6b6ff; font-size: 8pt; font-weight: 700;
                 letter-spacing: 0.6px;
             }
-            QLabel#messageBody {
-                color: #eef0ff;
-                font-size: 10pt;
-            }
+            QLabel#messageBody { color: #eef0ff; font-size: 10pt; }
             QFrame#welcomeCard {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
                     stop:0 #1b2540, stop:1 #28213e);
-                border: 1px solid #443d65;
-                border-radius: 18px;
+                border: 1px solid #443d65; border-radius: 18px;
             }
             QLabel#welcomeEyebrow {
-                color: #e8a9c8;
-                font-size: 8pt;
-                font-weight: 700;
+                color: #e8a9c8; font-size: 8pt; font-weight: 700;
                 letter-spacing: 0.7px;
             }
             QLabel#welcomeTitle {
-                color: #f5f0ff;
-                font-size: 17pt;
-                font-weight: 700;
+                color: #f5f0ff; font-size: 17pt; font-weight: 700;
             }
-            QLabel#welcomeDescription {
-                color: #b4bad1;
-                font-size: 9.5pt;
-            }
+            QLabel#welcomeDescription { color: #b4bad1; font-size: 9.5pt; }
             QLabel#suggestionText {
-                color: #c9b9f4;
-                font-size: 8pt;
-                font-weight: 600;
+                color: #c9b9f4; font-size: 8pt; font-weight: 600;
             }
             QFrame#composerZone {
-                background: #10172b;
-                border-top: 1px solid #252d49;
+                background: #10172b; border-top: 1px solid #252d49;
             }
             QFrame#composerCard {
-                background: #1a2340;
-                border: 1px solid #3b4568;
+                background: #1a2340; border: 1px solid #3b4568;
                 border-radius: 15px;
             }
             QLineEdit#messageInput {
-                color: #f0f1ff;
-                background: transparent;
-                border: none;
-                padding: 9px 5px;
-                selection-background-color: #735b9b;
+                color: #f0f1ff; background: transparent; border: none;
+                padding: 9px 5px; selection-background-color: #735b9b;
                 font-size: 10pt;
             }
-            QLineEdit#messageInput::placeholder {
-                color: #818ba9;
-            }
+            QLineEdit#messageInput::placeholder { color: #818ba9; }
             QPushButton#sendButton {
                 color: #17152b;
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                background: qlineargradient(x1:0,y1:0,x2:1,y2:0,
                     stop:0 #f0b1cc, stop:1 #b8a8f4);
-                border: none;
-                border-radius: 11px;
-                padding: 0 16px;
-                font-weight: 700;
-                font-size: 9pt;
+                border: none; border-radius: 11px; padding: 0 16px;
+                font-weight: 700; font-size: 9pt;
             }
-            QPushButton#sendButton:hover {
-                background: #f5c4d9;
-            }
-            QPushButton#sendButton:pressed {
-                background: #b7a3e8;
-            }
+            QPushButton#sendButton:hover { background: #f5c4d9; }
+            QPushButton#sendButton:pressed { background: #b7a3e8; }
             QPushButton#sendButton:disabled {
-                color: #77738d;
-                background: #3c3853;
+                color: #77738d; background: #3c3853;
             }
             QScrollBar:vertical {
-                background: #0c1020;
-                width: 9px;
-                margin: 3px;
+                background: #0c1020; width: 9px; margin: 3px;
             }
             QScrollBar::handle:vertical {
-                background: #394362;
-                border-radius: 4px;
-                min-height: 28px;
+                background: #394362; border-radius: 4px; min-height: 28px;
             }
-            QScrollBar::handle:vertical:hover {
-                background: #596487;
-            }
+            QScrollBar::handle:vertical:hover { background: #596487; }
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
                 height: 0;
             }
@@ -603,8 +504,7 @@ class MainWindow(QMainWindow):
         bubble.setObjectName(bubble_name)
         bubble.setMaximumWidth(730)
         bubble.setSizePolicy(
-            QSizePolicy.Policy.Preferred,
-            QSizePolicy.Policy.Minimum,
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
         )
 
         bubble_layout = QVBoxLayout(bubble)
@@ -623,8 +523,7 @@ class MainWindow(QMainWindow):
             | Qt.TextInteractionFlag.LinksAccessibleByMouse
         )
         body.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
         )
 
         bubble_layout.addWidget(author)
@@ -643,8 +542,7 @@ class MainWindow(QMainWindow):
         row_widget.setObjectName("messageRow")
         row_widget.setLayout(row)
         self.messages_layout.insertWidget(
-            self.messages_layout.count() - 1,
-            row_widget,
+            self.messages_layout.count() - 1, row_widget
         )
         QTimer.singleShot(60, self._scroll_to_bottom)
 
@@ -658,7 +556,7 @@ class MainWindow(QMainWindow):
         self._append_message("user", text)
         self._save_history()
 
-        # Launch requests are parsed and executed locally from a fixed allowlist.
+        # Direct opening commands remain local and deterministic.
         if is_launch_command(text):
             request = parse_launch_request(text)
             if request is None:
@@ -711,9 +609,63 @@ class MainWindow(QMainWindow):
             self.on_error(str(exc))
             self.on_thread_finished()
 
-    def on_reply(self, answer: str) -> None:
+    def on_reply(self, result: object) -> None:
+        if isinstance(result, AssistantReply):
+            answer = result.message
+            suggestion = result
+        else:
+            answer = str(result)
+            suggestion = AssistantReply(message=answer)
+
         self.history.append({"role": "assistant", "content": answer})
         self._append_message("assistant", answer)
+        self._save_history()
+
+        if (
+            suggestion.action == "open"
+            and suggestion.target != "none"
+            and suggestion.confidence >= SUGGESTION_CONFIDENCE_THRESHOLD
+        ):
+            request = launch_request_from_id(suggestion.target)
+            if request is not None:
+                self._confirm_suggested_action(request, suggestion.reason)
+
+    def _confirm_suggested_action(self, request, reason: str) -> None:
+        details = f"Acho que você quer abrir **{request.name}**."
+        if reason:
+            details += f"\n\nMotivo: {reason}"
+        details += "\n\nDeseja abrir agora?"
+
+        answer = QMessageBox.question(
+            self,
+            "Confirmar ação da Niki",
+            details,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+
+        if answer == QMessageBox.StandardButton.Yes:
+            try:
+                result = execute_launch(request)
+                try:
+                    record_action(request, "success")
+                except OSError:
+                    pass
+            except (OSError, RuntimeError, ValueError) as exc:
+                result = f"Não consegui concluir a abertura: {exc}"
+                try:
+                    record_action(request, "error")
+                except OSError:
+                    pass
+        else:
+            result = f"Tudo bem. Não abri {request.name}."
+            try:
+                record_action(request, "cancelled")
+            except OSError:
+                pass
+
+        self.history.append({"role": "assistant", "content": result})
+        self._append_message("assistant", result)
         self._save_history()
 
     def on_error(self, error: str) -> None:
