@@ -11,12 +11,33 @@ O Niki possui:
 - Histórico de conversa e memórias independentes guardados localmente.
 - Recuperação contextual de memórias relevantes.
 - Abertura de aplicativos e sites permitidos; sugestões indiretas exigem confirmação.
-- Análise da tela principal somente após pedido e confirmação.
+- Análise da tela principal somente após pedido explícito; a confirmação pode ser dispensada com autorização salva.
 - Entrada por voz rápida com gravação de 10 segundos no botão **Falar · 10s**.
 - Chamadas de voz contínuas com detecção automática de fala e resposta falada.
 - Comandos contextuais: ao dizer “abre aquele vídeo ali”, a Niki pode analisar a tela sob demanda, identificar um título visível e abrir uma busca no YouTube.
 - Interrupção da resposta falada quando o usuário começa a falar.
 - Respostas faladas usando a voz do Windows, com controle para ligar/desligar.
+
+## Comandos contextuais e permissões
+
+Quando você disser, por exemplo, **“abre aquele vídeo ali”**, a Niki entende
+que precisa consultar a tela atual. Ela captura a tela somente após esse pedido,
+envia a imagem ao modelo de visão da Groq e tenta identificar um único título
+de vídeo com confiança suficiente. Em seguida, abre uma busca desse título no
+YouTube; você escolhe o resultado correto. A Niki não clica em elementos da
+página nem executa links encontrados na captura.
+
+O botão **Permissões** permite salvar duas autorizações independentes:
+
+- **Análise de tela:** elimina a confirmação repetida, mas a captura continua
+  dependendo de um pedido explícito seu por voz ou texto.
+- **Busca de vídeo:** abre automaticamente a busca no YouTube quando um título
+  visível é identificado. Sem essa autorização, a Niki pede confirmação.
+
+As permissões ficam em `data/permissions.json` e podem ser desativadas no mesmo
+painel. A Niki não captura a tela em segundo plano. Iniciar uma chamada ainda
+exige confirmação; permissões não autorizam comandos arbitrários, cliques,
+downloads, exclusão de arquivos ou alterações no computador.
 
 ## Voz
 
@@ -50,7 +71,7 @@ O botão **Voz ligada/desligada** controla a reprodução. A saída de voz não 
 ## Análise de tela
 
 A análise:
-1. Só começa após um pedido explícito e confirmação no aplicativo.
+1. Só começa após um pedido explícito; a confirmação pode ser dispensada se a permissão correspondente estiver ativada.
 2. Oculta a janela da Niki por um instante e captura a tela principal.
 3. Redimensiona e comprime a imagem em memória.
 4. Envia a captura à Groq com o modelo multimodal configurado em `VISION_MODEL_NAME`.
@@ -91,7 +112,7 @@ python -m unittest discover -s tests -v
 - Não instala, apaga, envia ou publica conteúdo.
 - Abertura de aplicativos e sites limitada a uma lista fixa.
 - Sugestões implícitas exigem confirmação.
-- Captura da tela exige pedido explícito e confirmação.
+- Captura da tela exige pedido explícito; a confirmação pode ser dispensada por autorização persistente e revogável.
 - A chamada de voz exige confirmação, mantém o microfone ativo apenas enquanto a chamada está aberta e pode ser encerrada pelo usuário.
 - Áudio da chamada é processado em memória; trechos de fala são enviados à Groq para transcrição, sem gravação local.
 - A análise de tela também envia a captura ao provedor configurado para processamento.
