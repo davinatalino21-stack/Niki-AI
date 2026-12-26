@@ -12,7 +12,7 @@ O Niki possui:
 - Recuperação contextual de memórias relevantes.
 - Abertura de aplicativos e sites permitidos; sugestões indiretas exigem confirmação.
 - Análise da tela principal somente após pedido e confirmação.
-- Entrada por voz com gravação de até 10 segundos após clicar em **Falar**.
+- Entrada por voz com gravação de 10 segundos após clicar em **Falar**.
 - Respostas faladas usando a voz do Windows, com controle para ligar/desligar.
 
 ## Voz
