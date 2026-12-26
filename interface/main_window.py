@@ -1,5 +1,7 @@
 import ctypes
 import os
+import re
+import unicodedata
 
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
 
 from brain.llm_client import AssistantReply, LLMClient
 from memory.conversation_store import ConversationStore
+from memory.semantic_store import SemanticMemoryStore
 from tools.launcher import (
     execute_launch,
     is_launch_command,
@@ -34,14 +37,22 @@ class ReplyWorker(QObject):
     finished = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, client: LLMClient, history: list[dict[str, str]]) -> None:
+    def __init__(
+        self,
+        client: LLMClient,
+        history: list[dict[str, str]],
+        memory_context: str = "",
+    ) -> None:
         super().__init__()
         self.client = client
         self.history = history
+        self.memory_context = memory_context
 
     def run(self) -> None:
         try:
-            self.finished.emit(self.client.reply(self.history))
+            self.finished.emit(
+                self.client.reply(self.history, self.memory_context)
+            )
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -54,6 +65,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(860, 600)
 
         self.store = ConversationStore()
+        self.memory_store = SemanticMemoryStore()
         self.history = self.store.load()
         self.client: LLMClient | None = None
         self.thread: QThread | None = None
@@ -174,7 +186,7 @@ class MainWindow(QMainWindow):
         status_layout.setSpacing(5)
         status_top = QLabel("●  SISTEMA PRONTO")
         status_top.setObjectName("statusOnline")
-        status_detail = QLabel("さくらの夜  •  v0.5.0")
+        status_detail = QLabel("さくらの夜  •  v0.6.0")
         status_detail.setObjectName("statusDetail")
         status_layout.addWidget(status_top)
         status_layout.addWidget(status_detail)
@@ -204,7 +216,7 @@ class MainWindow(QMainWindow):
         header_titles.addWidget(title)
         header_titles.addWidget(subtitle)
 
-        version_pill = QLabel("WINDOWS  •  v0.5.0")
+        version_pill = QLabel("WINDOWS  •  v0.6.0")
         version_pill.setObjectName("versionPill")
         version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addLayout(header_titles)
@@ -546,6 +558,221 @@ class MainWindow(QMainWindow):
         )
         QTimer.singleShot(60, self._scroll_to_bottom)
 
+    @staticmethod
+    def _normalize_memory_command(value: str) -> str:
+        decomposed = unicodedata.normalize("NFKD", value.casefold())
+        plain = "".join(
+            char for char in decomposed if not unicodedata.combining(char)
+        )
+        return re.sub(r"\s+", " ", plain).strip()
+
+    def _save_local_assistant_message(self, content: str) -> None:
+        self.history.append({"role": "assistant", "content": content})
+        self._append_message("assistant", content)
+        self._save_history()
+
+    def _show_memories(self) -> None:
+        memories = self.memory_store.list_recent(limit=40)
+        if not memories:
+            self._save_local_assistant_message(
+                "Ainda não tenho memórias inteligentes salvas. "
+                "Você pode dizer **“lembre que prefiro respostas curtas”** "
+                "ou conversar normalmente para eu aprender preferências e projetos."
+            )
+            return
+
+        labels = {
+            "profile": "Perfil",
+            "project": "Projeto",
+            "preference": "Preferência",
+        }
+        lines = [f"**Tenho {len(memories)} memória(s) salva(s):**"]
+        for item in memories:
+            category = labels.get(item.category, item.category)
+            lines.append(
+                f"- `#{item.id}` **{category} — {item.key}:** {item.value}"
+            )
+        lines.append(
+            "\nPara corrigir: `corrija memória #ID para novo texto`. "
+            "Para apagar: `esqueça memória #ID`."
+        )
+        self._save_local_assistant_message("\n".join(lines))
+
+    def _handle_memory_command(self, text: str) -> bool:
+        normalized = self._normalize_memory_command(text)
+
+        list_commands = {
+            "o que voce lembra de mim",
+            "o que voce lembra",
+            "quais memorias voce tem",
+            "quais sao minhas memorias",
+            "mostrar memorias",
+            "mostrar minhas memorias",
+            "listar memorias",
+            "minhas memorias",
+            "ver memorias",
+            "memorias salvas",
+        }
+        if normalized in list_commands:
+            self._show_memories()
+            return True
+
+        if normalized in {
+            "apague todas as memorias",
+            "apagar todas as memorias",
+            "limpe todas as memorias",
+            "limpar todas as memorias",
+            "esqueca todas as memorias",
+        }:
+            count = len(self.memory_store.list_recent(limit=100))
+            if count == 0:
+                self._save_local_assistant_message(
+                    "Não há memórias inteligentes salvas para apagar. "
+                    "O histórico da conversa é separado e continuará intacto."
+                )
+                return True
+            choice = QMessageBox.question(
+                self,
+                "Apagar todas as memórias?",
+                f"Isso apagará {count} memória(s) inteligente(s) local(is). "
+                "O histórico da conversa não será apagado. Deseja continuar?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice == QMessageBox.StandardButton.Yes:
+                removed = self.memory_store.clear()
+                answer = (
+                    f"Apaguei {removed} memória(s) inteligente(s). "
+                    "O histórico da conversa continua salvo."
+                )
+            else:
+                answer = "Certo. Mantive todas as memórias."
+            self._save_local_assistant_message(answer)
+            return True
+
+        update_match = re.match(
+            r"^(?:corrija|atualize|edite)\s+(?:a\s+)?mem[oó]ria\s+#?(\d+)\s+(?:para|como)\s+(.+)$",
+            text.strip(),
+            re.IGNORECASE,
+        )
+        if update_match:
+            memory_id = int(update_match.group(1))
+            new_value = update_match.group(2).strip()
+            updated, reason = self.memory_store.update(
+                memory_id, new_value, source_text=new_value
+            )
+            if updated:
+                answer = f"Atualizei a memória **#{updated.id} — {updated.key}**."
+            else:
+                answer = reason or "Não consegui atualizar essa memória."
+            self._save_local_assistant_message(answer)
+            return True
+
+        delete_id_match = re.match(
+            r"^(?:esque[cç]a|apague|remova|delete)\s+(?:a\s+)?mem[oó]ria\s+#?(\d+)$",
+            text.strip(),
+            re.IGNORECASE,
+        )
+        if delete_id_match:
+            memory_id = int(delete_id_match.group(1))
+            item = self.memory_store.get(memory_id)
+            if item is None:
+                self._save_local_assistant_message(
+                    f"Não encontrei uma memória com o ID #{memory_id}."
+                )
+                return True
+            choice = QMessageBox.question(
+                self,
+                "Apagar memória?",
+                f"Apagar esta memória?\n\n{item.key}: {item.value}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if choice == QMessageBox.StandardButton.Yes:
+                self.memory_store.delete(memory_id)
+                answer = f"Apaguei a memória **#{memory_id}**."
+            else:
+                answer = "Tudo bem. Mantive essa memória."
+            self._save_local_assistant_message(answer)
+            return True
+
+        delete_match = re.match(
+            r"^(?:esque[cç]a|apague|remova|delete)\s+(?:a\s+)?mem[oó]ria(?:\s+(?:sobre|de))?\s+(.+)$",
+            text.strip(),
+            re.IGNORECASE,
+        )
+        if delete_match:
+            query = delete_match.group(1).strip()
+            matches = self.memory_store.search(query, limit=8)
+            if not matches:
+                answer = "Não encontrei nenhuma memória relacionada a esse assunto."
+            elif len(matches) > 1:
+                lines = [
+                    "Encontrei mais de uma memória relacionada. "
+                    "Diga qual ID deseja apagar:"
+                ]
+                lines.extend(
+                    f"- `#{item.id}` **{item.key}:** {item.value}"
+                    for item in matches
+                )
+                answer = "\n".join(lines)
+            else:
+                item = matches[0]
+                choice = QMessageBox.question(
+                    self,
+                    "Apagar memória?",
+                    f"Apagar esta memória?\n\n{item.key}: {item.value}",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if choice == QMessageBox.StandardButton.Yes:
+                    self.memory_store.delete(item.id)
+                    answer = f"Apaguei a memória **#{item.id} — {item.key}**."
+                else:
+                    answer = "Tudo bem. Mantive essa memória."
+            self._save_local_assistant_message(answer)
+            return True
+
+        remember_match = re.match(
+            r"^lembre(?:-se)?\s+que\s+(.+)$",
+            text.strip(),
+            re.IGNORECASE,
+        )
+        if remember_match:
+            fact = remember_match.group(1).strip()
+            category = "profile"
+            normalized_fact = self._normalize_memory_command(fact)
+            if any(
+                word in normalized_fact
+                for word in (
+                    "prefiro", "gosto de", "nao gosto", "minha preferencia"
+                )
+            ):
+                category = "preference"
+            elif any(
+                word in normalized_fact
+                for word in (
+                    "projeto", "estou desenvolvendo", "estou construindo"
+                )
+            ):
+                category = "project"
+
+            saved, reason, changed = self.memory_store.save(
+                category, fact[:100], fact, source_text=fact
+            )
+            if saved:
+                answer = (
+                    f"Salvei essa informação como memória **{category}**."
+                    if changed
+                    else "Essa informação já estava salva."
+                )
+            else:
+                answer = reason or "Não consegui salvar essa informação."
+            self._save_local_assistant_message(answer)
+            return True
+
+        return False
+
     def send_message(self) -> None:
         text = self.message_input.text().strip()
         if not text or self.thread is not None:
@@ -555,6 +782,9 @@ class MainWindow(QMainWindow):
         self.history.append({"role": "user", "content": text})
         self._append_message("user", text)
         self._save_history()
+
+        if self._handle_memory_command(text):
+            return
 
         # Direct opening commands remain local and deterministic.
         if is_launch_command(text):
@@ -596,7 +826,10 @@ class MainWindow(QMainWindow):
                 self.client = LLMClient()
             self.thread = QThread(self)
             recent_history = self.history[-MAX_CONTEXT_MESSAGES:]
-            self.worker = ReplyWorker(self.client, recent_history.copy())
+            memory_context = self.memory_store.format_context(text)
+            self.worker = ReplyWorker(
+                self.client, recent_history.copy(), memory_context
+            )
             self.worker.moveToThread(self.thread)
             self.thread.started.connect(self.worker.run)
             self.worker.finished.connect(self.on_reply)
@@ -613,13 +846,44 @@ class MainWindow(QMainWindow):
         if isinstance(result, AssistantReply):
             answer = result.message
             suggestion = result
+            candidates = result.memories
         else:
             answer = str(result)
             suggestion = AssistantReply(message=answer)
+            candidates = ()
 
         self.history.append({"role": "assistant", "content": answer})
         self._append_message("assistant", answer)
         self._save_history()
+
+        latest_user_message = next(
+            (
+                item["content"]
+                for item in reversed(self.history[:-1])
+                if item.get("role") == "user"
+            ),
+            "",
+        )
+        saved_count = 0
+        for candidate in candidates[:4]:
+            memory, reason, changed = self.memory_store.save(
+                candidate.category,
+                candidate.key,
+                candidate.value,
+                source_text=latest_user_message,
+            )
+            if memory is not None and changed:
+                saved_count += 1
+                self._append_message(
+                    "notice",
+                    f"**Memória atualizada:** {memory.key} — {memory.value}",
+                )
+        if saved_count:
+            self._append_message(
+                "notice",
+                f"Salvei {saved_count} memória(s) útil(eis) para conversas futuras. "
+                "Você pode consultar com **“mostrar memórias”**.",
+            )
 
         if (
             suggestion.action == "open"
