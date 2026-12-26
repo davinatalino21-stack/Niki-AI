@@ -572,6 +572,7 @@ class MainWindow(QMainWindow):
         self._save_history()
 
     def _show_memories(self) -> None:
+        total = self.memory_store.count()
         memories = self.memory_store.list_recent(limit=40)
         if not memories:
             self._save_local_assistant_message(
@@ -586,12 +587,14 @@ class MainWindow(QMainWindow):
             "project": "Projeto",
             "preference": "Preferência",
         }
-        lines = [f"**Tenho {len(memories)} memória(s) salva(s):**"]
+        lines = [f"**Tenho {total} memória(s) salva(s):**"]
         for item in memories:
             category = labels.get(item.category, item.category)
             lines.append(
                 f"- `#{item.id}` **{category} — {item.key}:** {item.value}"
             )
+        if total > len(memories):
+            lines.append(f"Mostrando as {len(memories)} mais recentes.")
         lines.append(
             "\nPara corrigir: `corrija memória #ID para novo texto`. "
             "Para apagar: `esqueça memória #ID`."
@@ -600,6 +603,7 @@ class MainWindow(QMainWindow):
 
     def _handle_memory_command(self, text: str) -> bool:
         normalized = self._normalize_memory_command(text)
+        command_text = text.strip().rstrip(" .!?;:,")
 
         list_commands = {
             "o que voce lembra de mim",
@@ -607,6 +611,8 @@ class MainWindow(QMainWindow):
             "quais memorias voce tem",
             "quais sao minhas memorias",
             "mostrar memorias",
+            "mostre memorias",
+            "mostra memorias",
             "mostrar minhas memorias",
             "listar memorias",
             "minhas memorias",
@@ -624,7 +630,7 @@ class MainWindow(QMainWindow):
             "limpar todas as memorias",
             "esqueca todas as memorias",
         }:
-            count = len(self.memory_store.list_recent(limit=100))
+            count = self.memory_store.count()
             if count == 0:
                 self._save_local_assistant_message(
                     "Não há memórias inteligentes salvas para apagar. "
@@ -652,7 +658,7 @@ class MainWindow(QMainWindow):
 
         update_match = re.match(
             r"^(?:corrija|atualize|edite)\s+(?:a\s+)?mem[oó]ria\s+#?(\d+)\s+(?:para|como)\s+(.+)$",
-            text.strip(),
+            command_text,
             re.IGNORECASE,
         )
         if update_match:
@@ -670,7 +676,7 @@ class MainWindow(QMainWindow):
 
         delete_id_match = re.match(
             r"^(?:esque[cç]a|apague|remova|delete)\s+(?:a\s+)?mem[oó]ria\s+#?(\d+)$",
-            text.strip(),
+            command_text,
             re.IGNORECASE,
         )
         if delete_id_match:
@@ -698,7 +704,7 @@ class MainWindow(QMainWindow):
 
         delete_match = re.match(
             r"^(?:esque[cç]a|apague|remova|delete)\s+(?:a\s+)?mem[oó]ria(?:\s+(?:sobre|de))?\s+(.+)$",
-            text.strip(),
+            command_text,
             re.IGNORECASE,
         )
         if delete_match:
@@ -735,7 +741,7 @@ class MainWindow(QMainWindow):
 
         remember_match = re.match(
             r"^lembre(?:-se)?\s+que\s+(.+)$",
-            text.strip(),
+            command_text,
             re.IGNORECASE,
         )
         if remember_match:
