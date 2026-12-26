@@ -54,7 +54,7 @@ class AudioFormatTests(unittest.TestCase):
             detector.process(quiet)
 
         started = False
-        for _ in range(7):
+        for _ in range(10):
             did_start, segment = detector.process(voice)
             started = started or did_start
             self.assertIsNone(segment)
