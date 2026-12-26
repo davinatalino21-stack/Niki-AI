@@ -1,19 +1,31 @@
 # Niki AI
 
-Assistente virtual pessoal para Windows, com identidade visual japonesa contemporânea, chat, automação controlada e memória local inteligente.
+Assistente virtual pessoal para Windows, com identidade visual japonesa contemporânea, chat, memória local, abertura controlada de aplicativos e análise visual da tela sob solicitação.
 
 ## Estado atual
 
-**Versão:** 0.6.0 — memórias semânticas locais, recuperação contextual e comandos de gerenciamento.
+**Versão:** 0.7.0 — análise visual da tela principal mediante pedido e confirmação.
 
 O Niki possui:
 - Interface desktop PySide6 com tema sakura noturno.
-- Histórico de conversa em `data/conversation.json`.
-- Memórias semânticas independentes em `data/niki_memory.sqlite3` (SQLite).
-- Recuperação local das até cinco memórias com maior correspondência de palavras com a mensagem atual (a busca ainda não usa embeddings).
-- Extração de fatos duradouros, preferências e projetos explicitamente mencionados pelo usuário.
-- Comandos para consultar, salvar, corrigir e apagar memórias.
-- Abertura de aplicativos e sites permitidos, com confirmação para sugestões implícitas.
+- Histórico de conversa e memórias independentes guardados localmente.
+- Recuperação contextual de memórias relevantes.
+- Abertura de aplicativos e sites permitidos; sugestões indiretas exigem confirmação.
+- Botão **Analisar tela** e comandos explícitos como `analise minha tela`.
+- Perguntas específicas: `analise minha tela: o que significa esse erro?`
+
+## Análise de tela
+
+A análise:
+1. Só começa após um pedido explícito e confirmação no aplicativo.
+2. Oculta a janela da Niki por um instante e captura a tela principal.
+3. Redimensiona e comprime a imagem em memória.
+4. Envia a captura à Groq com o modelo multimodal configurado em `VISION_MODEL_NAME`.
+5. Mostra a análise no chat. A Niki não executa cliques ou digitação com base nessa análise.
+
+O Niki não grava a captura em arquivo local. A imagem é enviada ao provedor de IA para processamento; não use a função enquanto houver informações que você não queira compartilhar visíveis na tela. A captura é limitada à tela principal, não monitora o PC em segundo plano e não é feita automaticamente.
+
+Modelo de visão padrão para a Groq: `qwen/qwen3.8-27b`. O modelo de conversa configurado em `MODEL_NAME` continua independente. Para trocar o modelo de visão, defina `VISION_MODEL_NAME` no arquivo local `.env`.
 
 ## Gerenciar memórias
 
@@ -26,17 +38,9 @@ O Niki possui:
 
 As memórias são separadas do histórico. Apagar todas as memórias não apaga a conversa.
 
-## Privacidade
-
-As memórias são armazenadas em SQLite local, dentro da pasta `data/`, ignorada pelo Git. A aplicação tenta evitar a retenção de credenciais, senhas, chaves de API, tokens, dados de contato, localização precisa, idade, dados escolares e categorias sensíveis como saúde, religião, política, raça, etnia e orientação sexual.
-
-Memórias relevantes podem ser incluídas no contexto enviado ao provedor de IA para produzir respostas contextualizadas. O histórico recente também continua sendo enviado conforme a configuração atual.
-
-O modelo propõe memórias somente a partir da última mensagem do usuário. A aplicação valida categoria, tamanho, conteúdo sensível e correspondência textual antes de salvar. Essa filtragem é uma proteção conservadora, não uma garantia de classificação perfeita. Você pode revisar e apagar tudo com os comandos acima.
-
 ## Configuração e execução
 
-Configure `OPENAI_API_KEY`, `OPENAI_BASE_URL` e `MODEL_NAME` no arquivo local `.env`, então execute:
+Configure `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `MODEL_NAME` e, opcionalmente, `VISION_MODEL_NAME` no arquivo local `.env`.
 
 ```powershell
 python main.py
@@ -48,10 +52,11 @@ python main.py
 python -m unittest discover -s tests -v
 ```
 
-## Segurança das ferramentas
+## Segurança
 
 - Não executa comandos arbitrários do terminal.
 - Não acessa arquivos fora das pastas autorizadas.
 - Não instala, apaga, envia ou publica conteúdo.
+- Abertura de aplicativos e sites limitada a uma lista fixa.
 - Sugestões implícitas exigem confirmação.
-- Somente destinos fixos da lista local podem ser abertos pela IA.
+- Captura da tela exige pedido explícito e confirmação; nenhuma captura contínua.
