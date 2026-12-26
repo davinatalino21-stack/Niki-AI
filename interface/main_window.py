@@ -398,7 +398,7 @@ class MainWindow(QMainWindow):
         self.voice_input_button.setObjectName("voiceInputButton")
         self.voice_input_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.voice_input_button.setToolTip(
-            "Grava até 10 segundos após o clique e transcreve em português."
+            "Grava 10 segundos após o clique e transcreve em português."
         )
         self.voice_input_button.setFixedHeight(43)
         self.voice_input_button.clicked.connect(self.start_voice_input)
@@ -1134,7 +1134,7 @@ class MainWindow(QMainWindow):
         choice = QMessageBox.question(
             self,
             "Permitir uso do microfone?",
-            f"A Niki vai gravar até {RECORD_SECONDS} segundos de áudio e enviar "
+            f"A Niki vai gravar {RECORD_SECONDS} segundos de áudio e enviar "
             "a gravação à Groq para transcrição em português. O áudio não será "
             "salvo em arquivo local. Só o texto reconhecido aparecerá no campo "
             "de mensagem, para você revisar antes de enviar. Deseja continuar?",
@@ -1156,7 +1156,7 @@ class MainWindow(QMainWindow):
             self.voice_input_button.setText("Gravando...")
             self._append_message(
                 "notice",
-                f"Microfone ativo por até {RECORD_SECONDS} segundos. "
+                f"Microfone ativo por {RECORD_SECONDS} segundos. "
                 "Fale agora; a transcrição aparecerá no campo de mensagem para revisão.",
             )
 
