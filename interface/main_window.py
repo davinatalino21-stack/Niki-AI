@@ -1,3 +1,6 @@
+import ctypes
+import os
+
 from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -65,6 +68,53 @@ class MainWindow(QMainWindow):
             self.messages_layout.insertWidget(0, self.welcome_card)
 
         QTimer.singleShot(80, self._scroll_to_bottom)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if os.name == "nt":
+            QTimer.singleShot(0, self._apply_windows_titlebar_theme)
+
+    def _apply_windows_titlebar_theme(self) -> None:
+        """Apply the app's dark palette to the native Windows title bar."""
+        if os.name != "nt":
+            return
+
+        try:
+            dwmapi = ctypes.WinDLL("dwmapi")
+            set_attribute = dwmapi.DwmSetWindowAttribute
+            set_attribute.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_uint,
+                ctypes.c_void_p,
+                ctypes.c_uint,
+            ]
+            set_attribute.restype = ctypes.c_long
+            hwnd = ctypes.c_void_p(int(self.winId()))
+
+            # DWMWA_USE_IMMERSIVE_DARK_MODE: 20 on recent Windows, 19 fallback.
+            dark_mode = ctypes.c_int(1)
+            result = set_attribute(
+                hwnd, 20, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode)
+            )
+            if result != 0:
+                set_attribute(
+                    hwnd, 19, ctypes.byref(dark_mode), ctypes.sizeof(dark_mode)
+                )
+
+            # Windows 11 caption, text and border colors use COLORREF (0x00BBGGRR).
+            native_colors = {
+                35: 0x002B1710,  # DWMWA_CAPTION_COLOR: #10172b
+                36: 0x00FFEFF1,  # DWMWA_TEXT_COLOR: #f1efff
+                34: 0x00492D25,  # DWMWA_BORDER_COLOR: #252d49
+            }
+            for attribute, color in native_colors.items():
+                value = ctypes.c_int(color)
+                set_attribute(
+                    hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value)
+                )
+        except (AttributeError, OSError):
+            # Older Windows versions may not expose all DWM attributes.
+            pass
 
     def _build_interface(self) -> None:
         root = QWidget()
