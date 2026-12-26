@@ -1235,6 +1235,11 @@ class MainWindow(QMainWindow):
         )
         state = "ativada" if self.voice_output_enabled else "desativada"
         self._append_message("notice", f"Voz de resposta {state}.")
+        if not self.voice_output_enabled:
+            self.pending_speech_text = None
+            self._stop_speech()
+            if self.call_active and self.call_worker is not None:
+                self.call_worker.resume_listening()
 
     @staticmethod
     def _prepare_speech_text(text: str) -> str:
@@ -1246,15 +1251,35 @@ class MainWindow(QMainWindow):
         value = re.sub(r"\s+", " ", value).strip()
         return value[:2200]
 
+    def _stop_speech(self) -> None:
+        if self.speech_worker is not None:
+            self.speech_worker.stop()
+
     def _speak_text(self, text: str) -> None:
         spoken = self._prepare_speech_text(text)
-        if (
-            not self.voice_output_enabled
-            or not spoken
-            or (
+
+        if self.call_active:
+            if not self.voice_output_enabled or not spoken:
+                self.pending_speech_text = None
+                if self.call_worker is not None:
+                    self.call_worker.resume_listening()
+                return
+
+            if (
                 self.speech_thread is not None
                 and self.speech_thread.isRunning()
-            )
+            ):
+                self.pending_speech_text = spoken
+                self._stop_speech()
+                return
+
+            if self.call_worker is not None:
+                self.call_worker.set_assistant_speaking(True)
+        elif not self.voice_output_enabled or not spoken:
+            return
+        elif (
+            self.speech_thread is not None
+            and self.speech_thread.isRunning()
         ):
             return
 
@@ -1274,6 +1299,8 @@ class MainWindow(QMainWindow):
         self._append_message(
             "notice", f"Não consegui reproduzir a voz local: {error}"
         )
+        if self.call_active and self.call_worker is not None:
+            self.call_worker.resume_listening()
 
     def _on_speech_finished(self) -> None:
         thread = self.speech_thread
@@ -1282,8 +1309,202 @@ class MainWindow(QMainWindow):
         if thread is not None:
             thread.deleteLater()
 
-    def start_voice_input(self) -> None:
+        if self.call_active and self.call_worker is not None:
+            self.call_worker.resume_listening()
+
+        pending = self.pending_speech_text
+        self.pending_speech_text = None
+        if pending and self.call_active and self.voice_output_enabled:
+            QTimer.singleShot(0, lambda text=pending: self._speak_text(text))
+
+    def toggle_voice_call(self) -> None:
+        if self.call_active:
+            self.stop_voice_call()
+        else:
+            self.start_voice_call()
+
+    def start_voice_call(self) -> None:
+        if self.call_thread is not None:
+            return
         if self.thread is not None:
+            self._append_message(
+                "notice",
+                "Aguarde a tarefa atual terminar antes de iniciar uma chamada.",
+            )
+            return
+
+        choice = QMessageBox.question(
+            self,
+            "Iniciar chamada de voz?",
+            "O microfone ficará ouvindo continuamente enquanto a chamada estiver ativa. "
+            "Quando você fizer uma pausa, o trecho de fala será enviado à Groq para "
+            "transcrição; o áudio não será salvo em arquivo local. O texto reconhecido "
+            "será enviado ao modelo configurado e a resposta será falada localmente "
+            "pelo Windows. Use fones para evitar que a Niki capte a própria voz. "
+            "Você pode encerrar a chamada a qualquer momento. Deseja continuar?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if choice != QMessageBox.StandardButton.Yes:
+            self._append_message(
+                "notice", "Chamada cancelada. O microfone permaneceu desligado."
+            )
+            return
+
+        try:
+            if self.client is None:
+                self.client = LLMClient()
+
+            self.call_active = True
+            self.voice_input_button.setEnabled(False)
+            self.voice_call_button.setText("Encerrar chamada")
+            self.composer_hint.setText(
+                "CHAMADA ATIVA  •  FALE NORMALMENTE; A NIKI RESPONDE APÓS SUA PAUSA"
+            )
+            self._append_message(
+                "notice",
+                "Chamada iniciada. Estou ouvindo. Aguarde um instante para a "
+                "calibração inicial do microfone.",
+            )
+
+            self.call_thread = QThread(self)
+            self.call_worker = VoiceCallWorker()
+            self.call_worker.moveToThread(self.call_thread)
+            self.call_thread.started.connect(self.call_worker.run)
+            self.call_worker.utterance_ready.connect(self.on_call_utterance)
+            self.call_worker.speech_started.connect(self.on_call_speech_started)
+            self.call_worker.failed.connect(self.on_call_error)
+            self.call_worker.finished.connect(self.call_thread.quit)
+            self.call_thread.finished.connect(self._on_call_thread_finished)
+            self.call_thread.start()
+
+        except Exception as exc:
+            self.call_active = False
+            self.voice_input_button.setEnabled(True)
+            self.voice_call_button.setText("Iniciar chamada")
+            self.composer_hint.setText(
+                "MICROFONE: ATÉ 10s  •  REVISE A TRANSCRIÇÃO ANTES DE ENVIAR"
+            )
+            self._append_message("notice", f"Não consegui iniciar a chamada: {exc}")
+
+    def stop_voice_call(self) -> None:
+        if not self.call_active and self.call_thread is None:
+            return
+
+        self.call_active = False
+        self.pending_speech_text = None
+        self._stop_speech()
+        if self.call_worker is not None:
+            self.call_worker.stop()
+
+        self.voice_call_button.setText("Encerrando...")
+        self.voice_call_button.setEnabled(False)
+        self._append_message(
+            "notice", "Encerrando a chamada e desligando o microfone..."
+        )
+
+        if self.call_thread is None:
+            self._on_call_thread_finished()
+
+    def _on_call_thread_finished(self) -> None:
+        thread = self.call_thread
+        self.call_thread = None
+        self.call_worker = None
+        self.call_active = False
+        self.voice_call_button.setText("Iniciar chamada")
+        self.voice_call_button.setEnabled(True)
+        self.voice_input_button.setEnabled(self.thread is None)
+        self.composer_hint.setText(
+            "MICROFONE: ATÉ 10s  •  REVISE A TRANSCRIÇÃO ANTES DE ENVIAR"
+        )
+        if thread is not None:
+            thread.deleteLater()
+
+    def on_call_speech_started(self) -> None:
+        if not self.call_active:
+            return
+        self.pending_speech_text = None
+        self._stop_speech()
+        self._append_message(
+            "notice", "Detectei sua fala e interrompi a resposta da Niki."
+        )
+
+    def on_call_utterance(self, wav_data: bytes) -> None:
+        if not self.call_active:
+            return
+        if self.call_transcription_thread is not None:
+            if self.call_worker is not None:
+                self.call_worker.resume_listening()
+            return
+        if self.client is None:
+            self.on_call_transcription_error(
+                "O cliente da IA não está disponível."
+            )
+            return
+
+        self._append_message("notice", "Entendi uma fala. Transcrevendo...")
+        self.call_transcription_thread = QThread(self)
+        self.call_transcription_worker = CallTranscriptionWorker(
+            self.client, wav_data
+        )
+        self.call_transcription_worker.moveToThread(
+            self.call_transcription_thread
+        )
+        self.call_transcription_thread.started.connect(
+            self.call_transcription_worker.run
+        )
+        self.call_transcription_worker.transcribed.connect(
+            self.on_call_transcription
+        )
+        self.call_transcription_worker.failed.connect(
+            self.on_call_transcription_error
+        )
+        self.call_transcription_worker.finished.connect(
+            self.call_transcription_thread.quit
+        )
+        self.call_transcription_thread.finished.connect(
+            self._on_call_transcription_finished
+        )
+        self.call_transcription_thread.start()
+
+    def on_call_transcription(self, transcript: str) -> None:
+        if not self.call_active:
+            return
+        if not transcript.strip():
+            if self.call_worker is not None:
+                self.call_worker.resume_listening()
+            return
+        self.message_input.setText(transcript.strip())
+        self.send_message()
+
+    def on_call_transcription_error(self, error: str) -> None:
+        self._append_message(
+            "notice", f"Não consegui entender esse trecho de áudio: {error}"
+        )
+        if self.call_active and self.call_worker is not None:
+            self.call_worker.resume_listening()
+
+    def _on_call_transcription_finished(self) -> None:
+        thread = self.call_transcription_thread
+        self.call_transcription_thread = None
+        self.call_transcription_worker = None
+        if thread is not None:
+            thread.deleteLater()
+
+        if (
+            self.call_active
+            and self.thread is None
+            and self.speech_thread is None
+            and self.call_worker is not None
+        ):
+            self.call_worker.resume_listening()
+
+    def on_call_error(self, error: str) -> None:
+        self._append_message("notice", f"**Erro na chamada:** {error}")
+        self.stop_voice_call()
+
+    def start_voice_input(self) -> None:
+        if self.thread is not None or self.call_active:
             return
 
         choice = QMessageBox.question(
@@ -1342,6 +1563,11 @@ class MainWindow(QMainWindow):
             return
 
         self.message_input.clear()
+        if self.call_active:
+            self.pending_speech_text = None
+            self._stop_speech()
+            if self.call_worker is not None:
+                self.call_worker.set_busy(True)
         self.history.append({"role": "user", "content": text})
         self._append_message("user", text)
         self._save_history()
@@ -1513,16 +1739,31 @@ class MainWindow(QMainWindow):
 
     def on_error(self, error: str) -> None:
         self._append_message("notice", f"**Erro:** {error}")
+        if self.call_active and self.call_worker is not None:
+            self.call_worker.resume_listening()
 
     def on_thread_finished(self) -> None:
         self.thread = None
         self.worker = None
         self.send_button.setEnabled(True)
         self.screen_button.setEnabled(True)
-        self.voice_input_button.setEnabled(True)
+        self.voice_input_button.setEnabled(not self.call_active)
         self.voice_input_button.setText("Falar · 10s")
+        self.voice_call_button.setEnabled(True)
         self.message_input.setEnabled(True)
         self.message_input.setFocus()
+
+    def closeEvent(self, event) -> None:
+        self.pending_speech_text = None
+        if self.call_worker is not None:
+            self.call_worker.stop()
+        if self.speech_worker is not None:
+            self.speech_worker.stop()
+        if self.call_thread is not None:
+            self.call_thread.wait(1200)
+        if self.speech_thread is not None:
+            self.speech_thread.wait(1500)
+        super().closeEvent(event)
 
     def _save_history(self) -> None:
         try:
