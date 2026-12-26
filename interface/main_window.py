@@ -1253,6 +1253,7 @@ class MainWindow(QMainWindow):
             )
 
         if choice != QMessageBox.StandardButton.Yes:
+            self._pending_screen_action = "analysis"
             if record_user_message:
                 self._save_local_assistant_message(
                     "Tudo bem. Não capturei nem enviei nenhuma imagem."
