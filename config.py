@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 APP_NAME = "Niki"
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("NIKI_DATA_DIR", "data"))
@@ -25,3 +25,5 @@ A interface atual consegue abrir apenas aplicativos e sites permitidos por uma l
 Não invente que abriu algo: a interface executa essas aberturas e informa o resultado.
 Você ainda não tem acesso geral ao computador, arquivos, terminal ou configurações.
 """
+
+VISION_MODEL_NAME = os.getenv("VISION_MODEL_NAME", "qwen/qwen3.8-27b").strip()
