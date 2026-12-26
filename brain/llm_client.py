@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from openai import BadRequestError, OpenAI
 
-from config import API_KEY, BASE_URL, MODEL_NAME, SYSTEM_PROMPT
+from config import API_KEY, BASE_URL, MODEL_NAME, SYSTEM_PROMPT, VISION_MODEL_NAME
 
 
 @dataclass(frozen=True)
@@ -202,3 +202,39 @@ class LLMClient:
             reason=reason.strip() if isinstance(reason, str) else "",
             memories=tuple(memories),
         )
+
+    def analyze_image(self, image_data_uri: str, question: str) -> str:
+        """Analyze a user-requested screenshot with Groq's vision model."""
+        if not image_data_uri.startswith("data:image/jpeg;base64,"):
+            raise ValueError("A imagem da tela não está em um formato permitido.")
+
+        response = self.client.chat.completions.create(
+            model=VISION_MODEL_NAME,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Você é a visão computacional da Niki. Analise somente o que "
+                        "está visível na captura. Diferencie fatos visíveis de hipóteses, "
+                        "não invente texto que não consiga ler e não afirme ter clicado, "
+                        "digitado, aberto ou alterado nada. Responda em português, "
+                        "com orientações seguras e claras. Se houver senhas, chaves, "
+                        "tokens ou dados particulares visíveis, não os transcreva; "
+                        "avise de forma breve que há informação sensível na tela."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": question},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": image_data_uri},
+                        },
+                    ],
+                },
+            ],
+            max_completion_tokens=1200,
+        )
+        content = response.choices[0].message.content
+        return content.strip() if content else "Não consegui interpretar a captura."
