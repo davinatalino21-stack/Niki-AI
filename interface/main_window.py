@@ -1491,14 +1491,6 @@ class MainWindow(QMainWindow):
         if thread is not None:
             thread.deleteLater()
 
-        if (
-            self.call_active
-            and self.thread is None
-            and self.speech_thread is None
-            and self.call_worker is not None
-        ):
-            self.call_worker.resume_listening()
-
     def on_call_error(self, error: str) -> None:
         self._append_message("notice", f"**Erro na chamada:** {error}")
         self.stop_voice_call()
