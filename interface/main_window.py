@@ -3,6 +3,8 @@ import ctypes
 import html
 import os
 import re
+import threading
+import time
 import unicodedata
 
 from PySide6.QtCore import (
@@ -33,7 +35,14 @@ from PySide6.QtWidgets import (
 from brain.llm_client import AssistantReply, LLMClient
 from memory.conversation_store import ConversationStore
 from memory.semantic_store import SemanticMemoryStore
-from tools.audio import RECORD_SECONDS, record_microphone_wav
+from tools.audio import (
+    FRAME_SAMPLES,
+    SAMPLE_RATE,
+    RECORD_SECONDS,
+    VoiceActivityDetector,
+    pcm16_to_wav,
+    record_microphone_wav,
+)
 from tools.screen_capture import DEFAULT_SCREEN_QUESTION, extract_screen_question
 from tools.launcher import (
     execute_launch,
@@ -115,6 +124,110 @@ class VoiceInputWorker(QObject):
             self.finished.emit()
 
 
+class VoiceCallWorker(QObject):
+    """Continuously listen and emit speech segments after a short silence."""
+
+    utterance_ready = Signal(bytes)
+    speech_started = Signal()
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._stop_event = threading.Event()
+        self._state_lock = threading.Lock()
+        self._busy = False
+        self._assistant_speaking = False
+
+    def stop(self) -> None:
+        self._stop_event.set()
+
+    def set_busy(self, busy: bool = True) -> None:
+        with self._state_lock:
+            self._busy = bool(busy)
+            if busy:
+                self._assistant_speaking = False
+
+    def set_assistant_speaking(self, speaking: bool) -> None:
+        with self._state_lock:
+            self._busy = False
+            self._assistant_speaking = bool(speaking)
+
+    def resume_listening(self) -> None:
+        with self._state_lock:
+            self._busy = False
+            self._assistant_speaking = False
+
+    def _state(self) -> tuple[bool, bool]:
+        with self._state_lock:
+            return self._busy, self._assistant_speaking
+
+    def run(self) -> None:
+        try:
+            import sounddevice as sd
+
+            detector = VoiceActivityDetector()
+            with sd.RawInputStream(
+                samplerate=SAMPLE_RATE,
+                channels=1,
+                dtype="int16",
+                blocksize=FRAME_SAMPLES,
+                latency="low",
+            ) as stream:
+                while not self._stop_event.is_set():
+                    frame, overflowed = stream.read(FRAME_SAMPLES)
+                    if overflowed:
+                        continue
+
+                    busy, assistant_speaking = self._state()
+                    if busy:
+                        continue
+
+                    speech_started, pcm_segment = detector.process(bytes(frame))
+                    if speech_started and assistant_speaking:
+                        self.speech_started.emit()
+
+                    if pcm_segment:
+                        with self._state_lock:
+                            self._busy = True
+                            self._assistant_speaking = False
+                        self.utterance_ready.emit(pcm16_to_wav(pcm_segment))
+
+        except ImportError:
+            self.failed.emit(
+                "O módulo sounddevice não está instalado. Rode "
+                "python -m pip install -r requirements.txt."
+            )
+        except Exception as exc:
+            if not self._stop_event.is_set():
+                self.failed.emit(
+                    "Não consegui manter o microfone ativo. Verifique o "
+                    "dispositivo de entrada e as permissões do Windows. "
+                    f"Detalhe: {exc}"
+                )
+        finally:
+            self.finished.emit()
+
+
+class CallTranscriptionWorker(QObject):
+    transcribed = Signal(str)
+    failed = Signal(str)
+    finished = Signal()
+
+    def __init__(self, client: LLMClient, wav_data: bytes) -> None:
+        super().__init__()
+        self.client = client
+        self.wav_data = wav_data
+
+    def run(self) -> None:
+        try:
+            self.transcribed.emit(self.client.transcribe_audio(self.wav_data))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+        finally:
+            self.finished.emit()
+
+
 class SpeechWorker(QObject):
     failed = Signal(str)
     finished = Signal()
@@ -122,11 +235,19 @@ class SpeechWorker(QObject):
     def __init__(self, text: str) -> None:
         super().__init__()
         self.text = text
+        self.stop_event = threading.Event()
+
+    def stop(self) -> None:
+        self.stop_event.set()
 
     def run(self) -> None:
         engine = None
+        loop_started = False
         try:
             import pyttsx3
+
+            if self.stop_event.is_set():
+                return
 
             engine = pyttsx3.init(driverName="sapi5")
             voices = engine.getProperty("voices") or []
@@ -148,13 +269,24 @@ class SpeechWorker(QObject):
             engine.setProperty("rate", 178)
             engine.setProperty("volume", 0.9)
             engine.say(self.text)
-            engine.runAndWait()
+            engine.startLoop(False)
+            loop_started = True
+
+            while engine.isBusy() and not self.stop_event.is_set():
+                engine.iterate()
+                time.sleep(0.01)
+
+            if self.stop_event.is_set():
+                engine.stop()
+
         except Exception as exc:
             self.failed.emit(str(exc))
         finally:
             if engine is not None:
                 try:
                     engine.stop()
+                    if loop_started:
+                        engine.endLoop()
                 except Exception:
                     pass
             self.finished.emit()
@@ -176,6 +308,12 @@ class MainWindow(QMainWindow):
         self.speech_thread: QThread | None = None
         self.speech_worker: SpeechWorker | None = None
         self.voice_output_enabled = True
+        self.pending_speech_text: str | None = None
+        self.call_active = False
+        self.call_thread: QThread | None = None
+        self.call_worker: VoiceCallWorker | None = None
+        self.call_transcription_thread: QThread | None = None
+        self.call_transcription_worker: CallTranscriptionWorker | None = None
         self.welcome_card: QFrame | None = None
 
         self._build_interface()
@@ -293,7 +431,7 @@ class MainWindow(QMainWindow):
         status_layout.setSpacing(5)
         status_top = QLabel("●  SISTEMA PRONTO")
         status_top.setObjectName("statusOnline")
-        status_detail = QLabel("さくらの夜  •  v0.8.0")
+        status_detail = QLabel("さくらの夜  •  v0.9.0")
         status_detail.setObjectName("statusDetail")
         status_layout.addWidget(status_top)
         status_layout.addWidget(status_detail)
@@ -339,7 +477,7 @@ class MainWindow(QMainWindow):
         )
         self.voice_toggle_button.clicked.connect(self._toggle_voice_output)
 
-        version_pill = QLabel("WINDOWS  •  v0.8.0")
+        version_pill = QLabel("WINDOWS  •  v0.9.0")
         version_pill.setObjectName("versionPill")
         version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addLayout(header_titles)
@@ -403,16 +541,26 @@ class MainWindow(QMainWindow):
         self.voice_input_button.setFixedHeight(43)
         self.voice_input_button.clicked.connect(self.start_voice_input)
 
+        self.voice_call_button = QPushButton("Iniciar chamada")
+        self.voice_call_button.setObjectName("voiceCallButton")
+        self.voice_call_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.voice_call_button.setToolTip(
+            "Inicia uma conversa contínua por voz. O microfone fica ativo até encerrar."
+        )
+        self.voice_call_button.setFixedHeight(43)
+        self.voice_call_button.clicked.connect(self.toggle_voice_call)
+
         composer_row.addWidget(self.message_input, 1)
         composer_row.addWidget(self.voice_input_button)
+        composer_row.addWidget(self.voice_call_button)
         composer_row.addWidget(self.send_button)
         composer_layout.addWidget(composer_card)
 
-        composer_hint = QLabel(
+        self.composer_hint = QLabel(
             "MICROFONE: ATÉ 10s  •  REVISE A TRANSCRIÇÃO ANTES DE ENVIAR"
         )
-        composer_hint.setObjectName("composerHint")
-        composer_layout.addWidget(composer_hint)
+        self.composer_hint.setObjectName("composerHint")
+        composer_layout.addWidget(self.composer_hint)
         work_layout.addWidget(composer_zone)
 
         root_layout.addWidget(sidebar)
@@ -547,15 +695,18 @@ class MainWindow(QMainWindow):
             }
 
 
-            QPushButton#voiceToggleButton, QPushButton#voiceInputButton {
+            QPushButton#voiceToggleButton, QPushButton#voiceInputButton,
+            QPushButton#voiceCallButton {
                 color: #e4dafa; background: #252744;
                 border: 1px solid #51466f; border-radius: 10px;
                 padding: 0 12px; font-size: 8pt; font-weight: 700;
             }
-            QPushButton#voiceToggleButton:hover, QPushButton#voiceInputButton:hover {
+            QPushButton#voiceToggleButton:hover, QPushButton#voiceInputButton:hover,
+            QPushButton#voiceCallButton:hover {
                 background: #363053;
             }
-            QPushButton#voiceToggleButton:disabled, QPushButton#voiceInputButton:disabled {
+            QPushButton#voiceToggleButton:disabled, QPushButton#voiceInputButton:disabled,
+            QPushButton#voiceCallButton:disabled {
                 color: #77738d; background: #23263b;
             }
             QPushButton#screenButton {
