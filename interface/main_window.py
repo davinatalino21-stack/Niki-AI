@@ -1,11 +1,13 @@
-from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtCore import QObject, QThread, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMainWindow,
     QPushButton,
-    QTextBrowser,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -19,8 +21,6 @@ from tools.launcher import (
     record_action,
 )
 
-# Keep the local archive complete, but send only the latest messages to the
-# model so the prompt does not grow without limit.
 MAX_CONTEXT_MESSAGES = 40
 
 
@@ -43,51 +43,560 @@ class ReplyWorker(QObject):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Niki — Assistente pessoal v0.3")
-        self.resize(850, 620)
+        self.setWindowTitle("Niki — Assistente pessoal")
+        self.resize(1120, 760)
+        self.setMinimumSize(860, 600)
 
         self.store = ConversationStore()
         self.history = self.store.load()
         self.client: LLMClient | None = None
         self.thread: QThread | None = None
+        self.welcome_card: QFrame | None = None
 
-        root = QWidget()
-        layout = QVBoxLayout(root)
-
-        heading = QLabel("Niki")
-        heading.setStyleSheet("font-size: 26px; font-weight: 600;")
-        subtitle = QLabel(
-            "Assistente pessoal para Windows • memória local • abertura controlada de apps e sites"
-        )
-        subtitle.setStyleSheet("color: #888;")
-
-        self.chat = QTextBrowser()
-        self.chat.setOpenExternalLinks(True)
-        self.chat.setPlaceholderText("Suas conversas aparecerão aqui.")
-
-        for message in self.history:
-            self._append_message(message["role"], message["content"])
+        self._build_interface()
+        self._apply_theme()
 
         if self.history:
-            self.chat.append(
-                "<hr><span style='color:#888;'><i>Histórico anterior restaurado.</i></span>"
-            )
+            self.messages_layout.addWidget(self._history_note())
+            for message in self.history:
+                self._append_message(message["role"], message["content"])
+        else:
+            self.welcome_card = self._welcome_card()
+            self.messages_layout.insertWidget(0, self.welcome_card)
 
-        input_row = QHBoxLayout()
+        QTimer.singleShot(80, self._scroll_to_bottom)
+
+    def _build_interface(self) -> None:
+        root = QWidget()
+        root.setObjectName("appRoot")
+        root_layout = QHBoxLayout(root)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        # Left identity panel
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(238)
+        side_layout = QVBoxLayout(sidebar)
+        side_layout.setContentsMargins(20, 24, 20, 20)
+        side_layout.setSpacing(0)
+
+        brand_row = QHBoxLayout()
+        brand_mark = QLabel("ニ")
+        brand_mark.setObjectName("brandMark")
+        brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        brand_mark.setFixedSize(48, 48)
+
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(1)
+        brand_name = QLabel("N I K I")
+        brand_name.setObjectName("brandName")
+        brand_subtitle = QLabel("PERSONAL AI")
+        brand_subtitle.setObjectName("brandSubtitle")
+        brand_text.addWidget(brand_name)
+        brand_text.addWidget(brand_subtitle)
+        brand_row.addWidget(brand_mark)
+        brand_row.addSpacing(11)
+        brand_row.addLayout(brand_text)
+        brand_row.addStretch(1)
+        side_layout.addLayout(brand_row)
+        side_layout.addSpacing(34)
+
+        section_label = QLabel("YOUR SPACE  /  あなたの空間")
+        section_label.setObjectName("sectionLabel")
+        side_layout.addWidget(section_label)
+        side_layout.addSpacing(12)
+
+        memory_card = self._sidebar_card(
+            "◈",
+            "MEMÓRIA LOCAL",
+            "Suas conversas ficam salvas neste PC.",
+        )
+        actions_card = self._sidebar_card(
+            "✦",
+            "AÇÕES AUTORIZADAS",
+            "Abertura controlada de apps e sites.",
+        )
+        side_layout.addWidget(memory_card)
+        side_layout.addSpacing(10)
+        side_layout.addWidget(actions_card)
+        side_layout.addStretch(1)
+
+        sidebar_status = QFrame()
+        sidebar_status.setObjectName("sidebarStatus")
+        status_layout = QVBoxLayout(sidebar_status)
+        status_layout.setContentsMargins(13, 13, 13, 13)
+        status_layout.setSpacing(5)
+        status_top = QLabel("●  SISTEMA PRONTO")
+        status_top.setObjectName("statusOnline")
+        status_detail = QLabel("さくらの夜  •  v0.4.0")
+        status_detail.setObjectName("statusDetail")
+        status_layout.addWidget(status_top)
+        status_layout.addWidget(status_detail)
+        side_layout.addWidget(sidebar_status)
+
+        # Main workspace
+        workspace = QFrame()
+        workspace.setObjectName("workspace")
+        work_layout = QVBoxLayout(workspace)
+        work_layout.setContentsMargins(0, 0, 0, 0)
+        work_layout.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("topHeader")
+        header.setFixedHeight(92)
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(30, 15, 30, 15)
+
+        header_titles = QVBoxLayout()
+        header_titles.setSpacing(3)
+        eyebrow = QLabel("YOUR PERSONAL ASSISTANT")
+        eyebrow.setObjectName("eyebrow")
+        title = QLabel("こんにちは。")
+        title.setObjectName("pageTitle")
+        subtitle = QLabel("Sou a Niki. O que vamos fazer hoje?")
+        subtitle.setObjectName("pageSubtitle")
+        header_titles.addWidget(eyebrow)
+        header_titles.addWidget(title)
+        header_titles.addWidget(subtitle)
+
+        version_pill = QLabel("WINDOWS  •  v0.4")
+        version_pill.setObjectName("versionPill")
+        version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        header_layout.addLayout(header_titles)
+        header_layout.addStretch(1)
+        header_layout.addWidget(version_pill)
+        work_layout.addWidget(header)
+
+        # Conversation scroll area
+        self.chat_scroll = QScrollArea()
+        self.chat_scroll.setObjectName("chatScroll")
+        self.chat_scroll.setWidgetResizable(True)
+        self.chat_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.chat_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.chat_content = QWidget()
+        self.chat_content.setObjectName("chatContent")
+        self.messages_layout = QVBoxLayout(self.chat_content)
+        self.messages_layout.setContentsMargins(30, 24, 30, 22)
+        self.messages_layout.setSpacing(15)
+        self.messages_layout.addStretch(1)
+        self.chat_scroll.setWidget(self.chat_content)
+        work_layout.addWidget(self.chat_scroll, 1)
+
+        # Message composer
+        composer_zone = QFrame()
+        composer_zone.setObjectName("composerZone")
+        composer_layout = QVBoxLayout(composer_zone)
+        composer_layout.setContentsMargins(24, 13, 24, 17)
+        composer_layout.setSpacing(8)
+
+        composer_card = QFrame()
+        composer_card.setObjectName("composerCard")
+        composer_row = QHBoxLayout(composer_card)
+        composer_row.setContentsMargins(16, 9, 9, 9)
+        composer_row.setSpacing(10)
+
         self.message_input = QLineEdit()
-        self.message_input.setPlaceholderText("Digite uma mensagem...")
-        self.send_button = QPushButton("Enviar")
-        self.send_button.clicked.connect(self.send_message)
+        self.message_input.setObjectName("messageInput")
+        self.message_input.setPlaceholderText(
+            "Escreva uma mensagem para a Niki..."
+        )
+        self.message_input.setClearButtonEnabled(True)
         self.message_input.returnPressed.connect(self.send_message)
 
-        input_row.addWidget(self.message_input, 1)
-        input_row.addWidget(self.send_button)
+        self.send_button = QPushButton("Enviar  ↗")
+        self.send_button.setObjectName("sendButton")
+        self.send_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.send_button.clicked.connect(self.send_message)
+        self.send_button.setMinimumWidth(112)
+        self.send_button.setFixedHeight(43)
 
-        layout.addWidget(heading)
-        layout.addWidget(subtitle)
-        layout.addWidget(self.chat, 1)
-        layout.addLayout(input_row)
+        composer_row.addWidget(self.message_input, 1)
+        composer_row.addWidget(self.send_button)
+        composer_layout.addWidget(composer_card)
+
+        composer_hint = QLabel(
+            "ENTER PARA ENVIAR   •   HISTÓRICO SALVO LOCALMENTE"
+        )
+        composer_hint.setObjectName("composerHint")
+        composer_layout.addWidget(composer_hint)
+        work_layout.addWidget(composer_zone)
+
+        root_layout.addWidget(sidebar)
+        root_layout.addWidget(workspace, 1)
         self.setCentralWidget(root)
+
+    def _sidebar_card(self, symbol: str, title: str, detail: str) -> QFrame:
+        card = QFrame()
+        card.setObjectName("sidebarCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(13, 13, 13, 13)
+        layout.setSpacing(7)
+
+        top = QHBoxLayout()
+        icon = QLabel(symbol)
+        icon.setObjectName("sidebarCardIcon")
+        heading = QLabel(title)
+        heading.setObjectName("sidebarCardTitle")
+        top.addWidget(icon)
+        top.addWidget(heading)
+        top.addStretch(1)
+
+        description = QLabel(detail)
+        description.setObjectName("sidebarCardDetail")
+        description.setWordWrap(True)
+        layout.addLayout(top)
+        layout.addWidget(description)
+        return card
+
+    def _welcome_card(self) -> QFrame:
+        card = QFrame()
+        card.setObjectName("welcomeCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(9)
+
+        tiny = QLabel("✿  はじめまして  /  NICE TO SEE YOU")
+        tiny.setObjectName("welcomeEyebrow")
+        heading = QLabel("Vamos tornar seu dia mais simples.")
+        heading.setObjectName("welcomeTitle")
+        description = QLabel(
+            "Pode conversar comigo normalmente. Posso ajudar com ideias, "
+            "organização e, quando você pedir, abrir aplicativos e sites "
+            "autorizados no Windows."
+        )
+        description.setObjectName("welcomeDescription")
+        description.setWordWrap(True)
+
+        suggestions = QLabel(
+            "EXPERIMENTE:  “Abra a calculadora”   ·   “Abra o YouTube”"
+        )
+        suggestions.setObjectName("suggestionText")
+        suggestions.setWordWrap(True)
+
+        layout.addWidget(tiny)
+        layout.addWidget(heading)
+        layout.addWidget(description)
+        layout.addSpacing(3)
+        layout.addWidget(suggestions)
+        return card
+
+    def _history_note(self) -> QFrame:
+        note = QFrame()
+        note.setObjectName("historyNote")
+        layout = QHBoxLayout(note)
+        layout.setContentsMargins(0, 0, 0, 5)
+        label = QLabel("◈  CONVERSA RETOMADA")
+        label.setObjectName("historyNoteText")
+        layout.addWidget(label)
+        layout.addStretch(1)
+        return note
+
+    def _apply_theme(self) -> None:
+        self.setStyleSheet(
+            """
+            QMainWindow, QWidget#appRoot {
+                background: #0c1020;
+                color: #eef0ff;
+                font-family: "Segoe UI";
+                font-size: 10pt;
+            }
+            QFrame#sidebar {
+                background: #11172b;
+                border-right: 1px solid #252d49;
+            }
+            QLabel#brandMark {
+                color: #17152b;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                    stop:0 #f4b7cf, stop:1 #b8a8f4);
+                border-radius: 15px;
+                font-size: 22pt;
+                font-weight: 700;
+            }
+            QLabel#brandName {
+                color: #f3f1ff;
+                font-size: 12pt;
+                font-weight: 800;
+                letter-spacing: 2px;
+            }
+            QLabel#brandSubtitle, QLabel#sectionLabel, QLabel#eyebrow,
+            QLabel#composerHint {
+                color: #818ba9;
+                font-size: 8pt;
+                font-weight: 700;
+                letter-spacing: 1px;
+            }
+            QLabel#sectionLabel {
+                color: #a7abc5;
+                font-size: 7.5pt;
+            }
+            QFrame#sidebarCard {
+                background: #171f38;
+                border: 1px solid #293452;
+                border-radius: 13px;
+            }
+            QLabel#sidebarCardIcon {
+                color: #e9a9c9;
+                font-size: 13pt;
+                font-weight: 700;
+            }
+            QLabel#sidebarCardTitle {
+                color: #d9dcef;
+                font-size: 8pt;
+                font-weight: 700;
+                letter-spacing: 0.5px;
+            }
+            QLabel#sidebarCardDetail {
+                color: #8993b1;
+                font-size: 8.5pt;
+            }
+            QFrame#sidebarStatus {
+                background: #1b2940;
+                border: 1px solid #304b5a;
+                border-radius: 12px;
+            }
+            QLabel#statusOnline {
+                color: #9cdbbf;
+                font-size: 8pt;
+                font-weight: 700;
+            }
+            QLabel#statusDetail {
+                color: #8794b1;
+                font-size: 8pt;
+            }
+            QFrame#workspace {
+                background: #0c1020;
+            }
+            QFrame#topHeader {
+                background: #10172b;
+                border-bottom: 1px solid #252d49;
+            }
+            QLabel#eyebrow {
+                color: #d79bbb;
+                font-size: 7.5pt;
+            }
+            QLabel#pageTitle {
+                color: #f1efff;
+                font-size: 19pt;
+                font-weight: 700;
+            }
+            QLabel#pageSubtitle {
+                color: #929bb8;
+                font-size: 9pt;
+            }
+            QLabel#versionPill {
+                color: #d8cafa;
+                background: #292647;
+                border: 1px solid #49416c;
+                border-radius: 10px;
+                padding: 8px 12px;
+                font-size: 8pt;
+                font-weight: 700;
+            }
+            QScrollArea#chatScroll {
+                background: #0c1020;
+                border: none;
+            }
+            QWidget#chatContent {
+                background: #0c1020;
+            }
+            QFrame#historyNote {
+                background: transparent;
+            }
+            QLabel#historyNoteText {
+                color: #818ba9;
+                font-size: 8pt;
+                font-weight: 700;
+                letter-spacing: 1px;
+            }
+            QFrame#messageAssistant {
+                background: #18213a;
+                border: 1px solid #2b3658;
+                border-radius: 16px;
+            }
+            QFrame#messageUser {
+                background: #30284d;
+                border: 1px solid #554474;
+                border-radius: 16px;
+            }
+            QFrame#messageNotice {
+                background: #332738;
+                border: 1px solid #74485f;
+                border-radius: 14px;
+            }
+            QLabel#messageAuthorAssistant {
+                color: #e9a9c9;
+                font-size: 8pt;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+            }
+            QLabel#messageAuthorUser {
+                color: #c6b6ff;
+                font-size: 8pt;
+                font-weight: 700;
+                letter-spacing: 0.6px;
+            }
+            QLabel#messageBody {
+                color: #eef0ff;
+                font-size: 10pt;
+            }
+            QFrame#welcomeCard {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                    stop:0 #1b2540, stop:1 #28213e);
+                border: 1px solid #443d65;
+                border-radius: 18px;
+            }
+            QLabel#welcomeEyebrow {
+                color: #e8a9c8;
+                font-size: 8pt;
+                font-weight: 700;
+                letter-spacing: 0.7px;
+            }
+            QLabel#welcomeTitle {
+                color: #f5f0ff;
+                font-size: 17pt;
+                font-weight: 700;
+            }
+            QLabel#welcomeDescription {
+                color: #b4bad1;
+                font-size: 9.5pt;
+            }
+            QLabel#suggestionText {
+                color: #c9b9f4;
+                font-size: 8pt;
+                font-weight: 600;
+            }
+            QFrame#composerZone {
+                background: #10172b;
+                border-top: 1px solid #252d49;
+            }
+            QFrame#composerCard {
+                background: #1a2340;
+                border: 1px solid #3b4568;
+                border-radius: 15px;
+            }
+            QLineEdit#messageInput {
+                color: #f0f1ff;
+                background: transparent;
+                border: none;
+                padding: 9px 5px;
+                selection-background-color: #735b9b;
+                font-size: 10pt;
+            }
+            QLineEdit#messageInput::placeholder {
+                color: #818ba9;
+            }
+            QPushButton#sendButton {
+                color: #17152b;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #f0b1cc, stop:1 #b8a8f4);
+                border: none;
+                border-radius: 11px;
+                padding: 0 16px;
+                font-weight: 700;
+                font-size: 9pt;
+            }
+            QPushButton#sendButton:hover {
+                background: #f5c4d9;
+            }
+            QPushButton#sendButton:pressed {
+                background: #b7a3e8;
+            }
+            QPushButton#sendButton:disabled {
+                color: #77738d;
+                background: #3c3853;
+            }
+            QScrollBar:vertical {
+                background: #0c1020;
+                width: 9px;
+                margin: 3px;
+            }
+            QScrollBar::handle:vertical {
+                background: #394362;
+                border-radius: 4px;
+                min-height: 28px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background: #596487;
+            }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+                height: 0;
+            }
+            """
+        )
+
+    def _remove_welcome(self) -> None:
+        if self.welcome_card is not None:
+            self.messages_layout.removeWidget(self.welcome_card)
+            self.welcome_card.deleteLater()
+            self.welcome_card = None
+
+    def _append_message(self, role: str, content: str) -> None:
+        self._remove_welcome()
+
+        if role == "user":
+            bubble_name = "messageUser"
+            author_name = "VOCÊ  /  あなた"
+            author_style = "messageAuthorUser"
+        elif role == "notice":
+            bubble_name = "messageNotice"
+            author_name = "NIKI  /  AVISO"
+            author_style = "messageAuthorAssistant"
+        else:
+            bubble_name = "messageAssistant"
+            author_name = "ニキ  /  NIKI"
+            author_style = "messageAuthorAssistant"
+
+        bubble = QFrame()
+        bubble.setObjectName(bubble_name)
+        bubble.setMaximumWidth(730)
+        bubble.setSizePolicy(
+            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Minimum,
+        )
+
+        bubble_layout = QVBoxLayout(bubble)
+        bubble_layout.setContentsMargins(16, 12, 16, 13)
+        bubble_layout.setSpacing(7)
+
+        author = QLabel(author_name)
+        author.setObjectName(author_style)
+
+        body = QLabel(content)
+        body.setObjectName("messageBody")
+        body.setTextFormat(Qt.TextFormat.MarkdownText)
+        body.setWordWrap(True)
+        body.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.LinksAccessibleByMouse
+        )
+        body.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+
+        bubble_layout.addWidget(author)
+        bubble_layout.addWidget(body)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        if role == "user":
+            row.addStretch(1)
+            row.addWidget(bubble, 0, Qt.AlignmentFlag.AlignRight)
+        else:
+            row.addWidget(bubble, 0, Qt.AlignmentFlag.AlignLeft)
+            row.addStretch(1)
+
+        row_widget = QWidget()
+        row_widget.setObjectName("messageRow")
+        row_widget.setLayout(row)
+        self.messages_layout.insertWidget(
+            self.messages_layout.count() - 1,
+            row_widget,
+        )
+        QTimer.singleShot(60, self._scroll_to_bottom)
 
     def send_message(self) -> None:
         text = self.message_input.text().strip()
@@ -99,8 +608,7 @@ class MainWindow(QMainWindow):
         self._append_message("user", text)
         self._save_history()
 
-        # Opening apps/sites is handled locally through a strict allowlist.
-        # The model never gets to invent or execute a command.
+        # Launch requests are parsed and executed locally from a fixed allowlist.
         if is_launch_command(text):
             request = parse_launch_request(text)
             if request is None:
@@ -159,9 +667,7 @@ class MainWindow(QMainWindow):
         self._save_history()
 
     def on_error(self, error: str) -> None:
-        self.chat.append(
-            f"<span style='color:#c55;'><b>Erro:</b> {self._escape(error)}</span>"
-        )
+        self._append_message("notice", f"**Erro:** {error}")
 
     def on_thread_finished(self) -> None:
         self.thread = None
@@ -173,21 +679,11 @@ class MainWindow(QMainWindow):
         try:
             self.store.save(self.history)
         except OSError as exc:
-            self.chat.append(
-                "<span style='color:#c80;'><b>Aviso:</b> "
-                f"não foi possível salvar o histórico: {self._escape(str(exc))}</span>"
+            self._append_message(
+                "notice",
+                f"**Aviso:** não foi possível salvar o histórico: {exc}",
             )
 
-    def _append_message(self, role: str, content: str) -> None:
-        label = "Você" if role == "user" else "Niki"
-        self.chat.append(f"<b>{label}:</b> {self._escape(content)}")
-
-    @staticmethod
-    def _escape(value: str) -> str:
-        return (
-            value.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace('"', "&quot;")
-            .replace("'", "&#x27;")
-        )
+    def _scroll_to_bottom(self) -> None:
+        scrollbar = self.chat_scroll.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
