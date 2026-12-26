@@ -1,6 +1,10 @@
 import unittest
 
-from tools.launcher import is_launch_command, parse_launch_request
+from tools.launcher import (
+    is_launch_command,
+    launch_request_from_id,
+    parse_launch_request,
+)
 
 
 class LauncherParsingTests(unittest.TestCase):
@@ -27,6 +31,14 @@ class LauncherParsingTests(unittest.TestCase):
 
     def test_other_messages_are_not_launch_commands(self):
         self.assertFalse(is_launch_command("qual é a previsão do tempo?"))
+
+    def test_model_target_maps_to_fixed_calculator(self):
+        request = launch_request_from_id("calculator")
+        self.assertIsNotNone(request)
+        self.assertEqual(request.target, "calc.exe")
+
+    def test_unknown_model_target_is_rejected(self):
+        self.assertIsNone(launch_request_from_id("powershell"))
 
 
 if __name__ == "__main__":
