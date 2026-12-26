@@ -1112,13 +1112,17 @@ class MainWindow(QMainWindow):
         self.speech_worker.moveToThread(self.speech_thread)
         self.speech_thread.started.connect(self.speech_worker.run)
         self.speech_worker.failed.connect(
-            lambda error: self._append_message(
-                "notice", f"Não consegui reproduzir a voz local: {error}"
-            )
+            self.on_speech_error,
+            Qt.ConnectionType.QueuedConnection,
         )
         self.speech_worker.finished.connect(self.speech_thread.quit)
         self.speech_thread.finished.connect(self._on_speech_finished)
         self.speech_thread.start()
+
+    def on_speech_error(self, error: str) -> None:
+        self._append_message(
+            "notice", f"Não consegui reproduzir a voz local: {error}"
+        )
 
     def _on_speech_finished(self) -> None:
         thread = self.speech_thread
