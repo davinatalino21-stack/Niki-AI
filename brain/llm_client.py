@@ -3,7 +3,14 @@ from dataclasses import dataclass
 
 from openai import BadRequestError, OpenAI
 
-from config import API_KEY, BASE_URL, MODEL_NAME, SYSTEM_PROMPT, VISION_MODEL_NAME
+from config import (
+    API_KEY,
+    BASE_URL,
+    MODEL_NAME,
+    SYSTEM_PROMPT,
+    TRANSCRIPTION_MODEL_NAME,
+    VISION_MODEL_NAME,
+)
 
 
 @dataclass(frozen=True)
@@ -238,3 +245,22 @@ class LLMClient:
         )
         content = response.choices[0].message.content
         return content.strip() if content else "Não consegui interpretar a captura."
+
+    def transcribe_audio(self, wav_data: bytes) -> str:
+        """Transcribe a short WAV recording in Brazilian Portuguese."""
+        if not wav_data or len(wav_data) > 5 * 1024 * 1024:
+            raise ValueError("A gravação está vazia ou excedeu o limite permitido.")
+
+        result = self.client.audio.transcriptions.create(
+            file=("niki_voice.wav", wav_data, "audio/wav"),
+            model=TRANSCRIPTION_MODEL_NAME,
+            language="pt",
+            response_format="json",
+            temperature=0.0,
+        )
+        transcript = getattr(result, "text", "")
+        if not isinstance(transcript, str) or not transcript.strip():
+            raise RuntimeError(
+                "Não consegui reconhecer fala na gravação. Tente falar mais perto do microfone."
+            )
+        return transcript.strip()
