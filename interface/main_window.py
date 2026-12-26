@@ -933,7 +933,7 @@ class MainWindow(QMainWindow):
             raw_image = bytes(image_bytes)
             if not raw_image:
                 raise RuntimeError("A captura ficou vazia.")
-            if len(raw_image) > 18 * 1024 * 1024:
+            if len(raw_image) > 14 * 1024 * 1024:
                 raise RuntimeError(
                     "A captura ficou maior que o limite seguro de envio."
                 )
