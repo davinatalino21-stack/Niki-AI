@@ -37,6 +37,20 @@ class LauncherParsingTests(unittest.TestCase):
         self.assertIsNotNone(request)
         self.assertEqual(request.target, "calc.exe")
 
+    def test_youtube_search_uses_fixed_host_and_encoded_title(self):
+        request = youtube_search_request("Aula de matemática 1")
+        self.assertEqual(request.kind, "website")
+        self.assertTrue(
+            request.target.startswith("https://www.youtube.com/results?search_query=")
+        )
+        self.assertIn("Aula+de+matem%C3%A1tica+1", request.target)
+
+    def test_youtube_search_rejects_empty_or_overlong_titles(self):
+        with self.assertRaises(ValueError):
+            youtube_search_request("  ")
+        with self.assertRaises(ValueError):
+            youtube_search_request("x" * 181)
+
     def test_unknown_model_target_is_rejected(self):
         self.assertIsNone(launch_request_from_id("powershell"))
 
