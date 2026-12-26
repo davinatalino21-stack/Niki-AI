@@ -251,9 +251,9 @@ class LLMClient:
         if not image_data_uri.startswith("data:image/jpeg;base64,"):
             raise ValueError("A imagem da tela não está em um formato permitido.")
 
-        response = self.client.chat.completions.create(
-            model=VISION_MODEL_NAME,
-            messages=[
+        request = {
+            "model": VISION_MODEL_NAME,
+            "messages": [
                 {
                     "role": "system",
                     "content": (
@@ -280,9 +280,14 @@ class LLMClient:
                     ],
                 },
             ],
-            response_format={"type": "json_object"},
-            max_completion_tokens=250,
-        )
+            "response_format": {"type": "json_object"},
+            "max_completion_tokens": 250,
+        }
+        try:
+            response = self.client.chat.completions.create(**request)
+        except BadRequestError:
+            request.pop("response_format", None)
+            response = self.client.chat.completions.create(**request)
         content = response.choices[0].message.content
         if not content:
             return ""
