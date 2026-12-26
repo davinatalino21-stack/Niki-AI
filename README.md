@@ -4,10 +4,11 @@ Assistente virtual pessoal para Windows, com identidade visual inspirada na est�
 
 ## Estado atual
 
-**Versão:** 0.4.0 — interface redesenhada com tema noturno, acentos sakura e detalhes japoneses.
+**Versão:** 0.4.1 — barra de título nativa escura e ícone próprio da Niki.
 
 O Niki possui:
 - Interface desktop em PySide6, com painel lateral, cabeçalho, área de conversa e campo de mensagem.
+- Barra de título nativa do Windows harmonizada com a paleta escura e ícone próprio para janela e barra de tarefas.
 - Histórico persistente em \`data/conversation.json\`.
 - Integração com provedores compatíveis com a API da OpenAI.
 - Abertura local de aplicativos e sites por uma lista fixa de destinos permitidos.
