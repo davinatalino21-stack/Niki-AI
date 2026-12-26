@@ -42,33 +42,52 @@ def pcm16_to_wav(
 
 
 class VoiceActivityDetector:
-    """Small energy-based VAD for 30 ms mono PCM frames.
+    """Adaptive energy-based VAD for 30 ms mono PCM frames.
 
-    It calibrates ambient noise briefly, keeps a short pre-roll, and returns
-    complete speech segments after a configurable silence interval. Audio is
-    held only in memory.
+    The detector estimates the room's noise floor, applies separate start and
+    continuation thresholds, and requires two consecutive frames to reject
+    isolated clicks. Audio is held only in memory.
     """
 
     def __init__(
         self,
         calibration_frames: int = 32,
-        silence_frames: int = 26,
-        minimum_voiced_frames: int = 8,
+        silence_frames: int = 22,
+        minimum_voiced_frames: int = 7,
         maximum_segment_frames: int = 600,
-        pre_roll_frames: int = 8,
+        pre_roll_frames: int = 10,
+        start_confirmation_frames: int = 2,
     ) -> None:
-        self.calibration_frames = calibration_frames
-        self.silence_frames = silence_frames
-        self.minimum_voiced_frames = minimum_voiced_frames
-        self.maximum_segment_frames = maximum_segment_frames
-        self._pre_roll = deque(maxlen=pre_roll_frames)
+        self.calibration_frames = max(1, calibration_frames)
+        self.silence_frames = max(1, silence_frames)
+        self.minimum_voiced_frames = max(1, minimum_voiced_frames)
+        self.maximum_segment_frames = max(1, maximum_segment_frames)
+        self.start_confirmation_frames = max(1, start_confirmation_frames)
+        self._pre_roll = deque(maxlen=max(1, pre_roll_frames))
         self._calibration_levels: list[float] = []
-        self._noise_floor = 80.0
+        self._noise_floor = 20.0
         self._speech_hits = 0
         self._in_speech = False
         self._frames: list[bytes] = []
         self._silence_count = 0
         self._voiced_count = 0
+
+    def _thresholds(self) -> tuple[float, float]:
+        # A low absolute floor helps quiet microphones. The relative terms
+        # adapt both limits to the measured room noise.
+        start_threshold = max(
+            125.0,
+            self._noise_floor * 1.45,
+            self._noise_floor + 55.0,
+        )
+        # Once speech has started, a lower threshold keeps softer syllables
+        # from splitting one sentence into several segments.
+        continue_threshold = max(
+            85.0,
+            self._noise_floor * 1.20,
+            self._noise_floor + 30.0,
+        )
+        return start_threshold, min(start_threshold, continue_threshold)
 
     def _reset_segment(self) -> None:
         self._speech_hits = 0
@@ -76,6 +95,11 @@ class VoiceActivityDetector:
         self._frames = []
         self._silence_count = 0
         self._voiced_count = 0
+
+    def reset(self) -> None:
+        """Discard a partial utterance without losing the learned noise floor."""
+        self._reset_segment()
+        self._pre_roll.clear()
 
     def process(self, pcm_frame: bytes) -> tuple[bool, bytes | None]:
         """Return (speech_started, completed_pcm_segment)."""
@@ -92,22 +116,19 @@ class VoiceActivityDetector:
             self._pre_roll.append(pcm_frame)
             if len(self._calibration_levels) == self.calibration_frames:
                 self._noise_floor = max(
-                    30.0, float(np.median(self._calibration_levels))
+                    20.0, float(np.median(self._calibration_levels))
                 )
             return False, None
 
-        threshold = max(
-            420.0,
-            self._noise_floor * 2.6,
-            self._noise_floor + 280.0,
-        )
+        start_threshold, continue_threshold = self._thresholds()
+        threshold = continue_threshold if self._in_speech else start_threshold
         voiced = level >= threshold
 
         if not self._in_speech:
             if voiced:
                 self._speech_hits += 1
                 self._pre_roll.append(pcm_frame)
-                if self._speech_hits >= 3:
+                if self._speech_hits >= self.start_confirmation_frames:
                     self._in_speech = True
                     self._frames = list(self._pre_roll)
                     self._pre_roll.clear()
@@ -117,8 +138,11 @@ class VoiceActivityDetector:
             else:
                 self._speech_hits = 0
                 self._pre_roll.append(pcm_frame)
-                self._noise_floor = (
-                    self._noise_floor * 0.98 + level * 0.02
+                # Slow tracking avoids treating a quiet syllable as new
+                # background noise while still adapting to gradual changes.
+                self._noise_floor = max(
+                    20.0,
+                    self._noise_floor * 0.995 + level * 0.005,
                 )
             return False, None
 
