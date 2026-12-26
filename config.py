@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 APP_NAME = "Niki"
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("NIKI_DATA_DIR", "data"))
@@ -27,3 +27,5 @@ Você ainda não tem acesso geral ao computador, arquivos, terminal ou configura
 """
 
 VISION_MODEL_NAME = os.getenv("VISION_MODEL_NAME", "qwen/qwen3.8-27b").strip()
+
+TRANSCRIPTION_MODEL_NAME = os.getenv("TRANSCRIPTION_MODEL_NAME", "whisper-large-v3-turbo").strip()
