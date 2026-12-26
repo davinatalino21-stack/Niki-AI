@@ -159,3 +159,38 @@ def record_action(request: LaunchRequest, status: str) -> None:
     }
     with log_path.open("a", encoding="utf-8") as log_file:
         log_file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def launch_request_from_id(target_id: str) -> LaunchRequest | None:
+    """Resolve a model-proposed ID through the same fixed local allowlist."""
+    app_ids = {
+        "calculator": "calculadora",
+        "notepad": "bloco de notas",
+        "paint": "paint",
+        "file_explorer": "explorador de arquivos",
+        "task_manager": "gerenciador de tarefas",
+        "browser": "navegador",
+    }
+    website_ids = {
+        "google": "google",
+        "youtube": "youtube",
+        "github": "github",
+        "gmail": "gmail",
+        "chatgpt": "chatgpt",
+        "roblox": "roblox",
+        "wikipedia": "wikipedia",
+    }
+
+    app_key = app_ids.get(target_id)
+    if app_key:
+        name, command = APPLICATIONS[app_key]
+        if command == "about:blank":
+            return LaunchRequest("browser", name, command)
+        return LaunchRequest("application", name, command)
+
+    website_key = website_ids.get(target_id)
+    if website_key:
+        name, url = WEBSITES[website_key]
+        return LaunchRequest("website", name, url)
+
+    return None
