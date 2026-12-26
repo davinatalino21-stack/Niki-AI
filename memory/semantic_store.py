@@ -246,6 +246,13 @@ class SemanticMemoryStore:
             ).fetchone()
         return self._from_row(row)
 
+    def count(self) -> int:
+        with self._session() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS total FROM memories"
+            ).fetchone()
+        return int(row["total"]) if row is not None else 0
+
     def list_recent(self, limit: int = 40) -> list[Memory]:
         with self._session() as connection:
             rows = connection.execute(
