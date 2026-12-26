@@ -222,7 +222,7 @@ class MainWindow(QMainWindow):
         status_layout.setSpacing(5)
         status_top = QLabel("●  SISTEMA PRONTO")
         status_top.setObjectName("statusOnline")
-        status_detail = QLabel("さくらの夜  •  v0.6.0")
+        status_detail = QLabel("さくらの夜  •  v0.7.0")
         status_detail.setObjectName("statusDetail")
         status_layout.addWidget(status_top)
         status_layout.addWidget(status_detail)
