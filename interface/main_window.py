@@ -179,7 +179,7 @@ class MainWindow(QMainWindow):
         status_layout.setSpacing(5)
         status_top = QLabel("●  SISTEMA PRONTO")
         status_top.setObjectName("statusOnline")
-        status_detail = QLabel("さくらの夜  •  v0.4.0")
+        status_detail = QLabel("さくらの夜  •  v0.4.1")
         status_detail.setObjectName("statusDetail")
         status_layout.addWidget(status_top)
         status_layout.addWidget(status_detail)
@@ -210,7 +210,7 @@ class MainWindow(QMainWindow):
         header_titles.addWidget(title)
         header_titles.addWidget(subtitle)
 
-        version_pill = QLabel("WINDOWS  •  v0.4")
+        version_pill = QLabel("WINDOWS  •  v0.4.1")
         version_pill.setObjectName("versionPill")
         version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addLayout(header_titles)
