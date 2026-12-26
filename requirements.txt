@@ -4,3 +4,4 @@ python-dotenv>=1.0,<2
 numpy>=2.5.5,<3
 sounddevice>=0.5.6,<1
 pyttsx3>=2.99,<3; platform_system == "Windows"
+webrtcvad-wheels>=2.0.14.post1,<3
