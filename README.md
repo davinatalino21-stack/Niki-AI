@@ -4,7 +4,7 @@ Assistente virtual pessoal para Windows, com identidade visual japonesa contempo
 
 ## Estado atual
 
-**Versão:** 0.8.0 — entrada por voz e respostas faladas.
+**Versão:** 0.9.0 — chamadas de voz contínuas.
 
 O Niki possui:
 - Interface desktop PySide6 com tema sakura noturno.
@@ -12,20 +12,33 @@ O Niki possui:
 - Recuperação contextual de memórias relevantes.
 - Abertura de aplicativos e sites permitidos; sugestões indiretas exigem confirmação.
 - Análise da tela principal somente após pedido e confirmação.
-- Entrada por voz com gravação de 10 segundos após clicar em **Falar**.
+- Entrada por voz rápida com gravação de 10 segundos no botão **Falar · 10s**.
+- Chamadas de voz contínuas com detecção automática de fala e resposta falada.
+- Interrupção da resposta falada quando o usuário começa a falar.
 - Respostas faladas usando a voz do Windows, com controle para ligar/desligar.
 
 ## Voz
 
-### Entrada por voz
+### Chamada contínua
+
+1. Clique em **Iniciar chamada** e confirme o uso do microfone.
+2. Aguarde aproximadamente um segundo para a calibração inicial do ruído ambiente.
+3. Fale normalmente. A Niki identifica a pausa, transcreve sua fala e envia o texto ao modelo configurado.
+4. A resposta é reproduzida pela voz local do Windows. Você pode começar a falar durante a resposta para interrompê-la.
+5. Clique em **Encerrar chamada** para desligar o microfone.
+
+A detecção de fala usa o nível de áudio e uma pausa de aproximadamente 0,8 segundo. É uma implementação leve, não um sistema profissional de cancelamento de ruído. Microfones muito sensíveis, ruído ambiente ou fala baixa podem exigir ajustes. O uso de fones é recomendado: sem eles, o microfone pode captar a voz reproduzida pela própria Niki e interrompê-la.
+
+O microfone permanece ativo somente enquanto a chamada está aberta e após a confirmação explícita. O áudio é segmentado e mantido em memória, sem gravação em arquivo local. Cada trecho reconhecido é enviado à Groq para transcrição em português usando `whisper-large-v3-turbo`; o texto transcrito segue para o modelo definido em `.env`. A resposta falada é sintetizada localmente pelo Windows. Para encerrar a captura, clique em **Encerrar chamada**.
+
+### Entrada rápida por voz
 
 1. Clique em **Falar · 10s**.
-2. Fale após o botão indicar que está gravando.
-3. A gravação é convertida para WAV em memória e enviada à Groq para transcrição em português.
-4. A transcrição aparece no campo de texto para você revisar.
-5. Pressione **Enviar** quando quiser mandar a mensagem à Niki.
+2. Fale durante a gravação.
+3. A transcrição aparece no campo de texto para revisão.
+4. Pressione **Enviar** para mandar a mensagem.
 
-O microfone não fica ouvindo em segundo plano. A gravação dura no máximo 10 segundos, não é salva em arquivo local e é enviada à API da Groq para processamento. O recurso usa `whisper-large-v3-turbo`; para trocar, defina `TRANSCRIPTION_MODEL_NAME` no arquivo local `.env`.
+Esse modo grava no máximo 10 segundos, não salva o áudio localmente e envia o trecho à Groq para transcrição.
 
 ### Respostas faladas
 
@@ -78,5 +91,6 @@ python -m unittest discover -s tests -v
 - Abertura de aplicativos e sites limitada a uma lista fixa.
 - Sugestões implícitas exigem confirmação.
 - Captura da tela exige pedido explícito e confirmação.
-- Microfone só grava após clique do usuário e nunca fica ouvindo continuamente.
-- A transcrição de áudio e a análise de tela enviam os respectivos dados à Groq para processamento.
+- A chamada de voz exige confirmação, mantém o microfone ativo apenas enquanto a chamada está aberta e pode ser encerrada pelo usuário.
+- Áudio da chamada é processado em memória; trechos de fala são enviados à Groq para transcrição, sem gravação local.
+- A análise de tela também envia a captura ao provedor configurado para processamento.
