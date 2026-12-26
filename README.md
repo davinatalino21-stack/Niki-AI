@@ -4,7 +4,7 @@ Assistente virtual pessoal para Windows, com identidade visual japonesa contempo
 
 ## Estado atual
 
-**Versão:** 0.9.1 — detecção de fala adaptativa.
+**Versão:** 0.10.0 — comandos contextuais por voz e permissões configuráveis.
 
 O Niki possui:
 - Interface desktop PySide6 com tema sakura noturno.
@@ -14,6 +14,7 @@ O Niki possui:
 - Análise da tela principal somente após pedido e confirmação.
 - Entrada por voz rápida com gravação de 10 segundos no botão **Falar · 10s**.
 - Chamadas de voz contínuas com detecção automática de fala e resposta falada.
+- Comandos contextuais: ao dizer “abre aquele vídeo ali”, a Niki pode analisar a tela sob demanda, identificar um título visível e abrir uma busca no YouTube.
 - Interrupção da resposta falada quando o usuário começa a falar.
 - Respostas faladas usando a voz do Windows, com controle para ligar/desligar.
 
