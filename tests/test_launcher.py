@@ -4,6 +4,7 @@ from tools.launcher import (
     is_launch_command,
     launch_request_from_id,
     parse_launch_request,
+    youtube_search_request,
 )
 
 
