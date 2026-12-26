@@ -3,6 +3,8 @@ from dataclasses import dataclass
 
 from openai import BadRequestError, OpenAI
 
+from tools.screen_capture import VIDEO_IDENTIFICATION_PROMPT
+
 from config import (
     API_KEY,
     BASE_URL,
@@ -268,10 +270,7 @@ class LLMClient:
                     "content": [
                         {
                             "type": "text",
-                            "text": (
-                                "Identifique o título de um único vídeo claramente "
-                                "visível. Se houver ambiguidade, não escolha."
-                            ),
+                            "text": VIDEO_IDENTIFICATION_PROMPT,
                         },
                         {
                             "type": "image_url",
