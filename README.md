@@ -4,35 +4,36 @@ Assistente virtual pessoal para Windows, com identidade visual inspirada na est�
 
 ## Estado atual
 
-**Versão:** 0.4.1 — barra de título nativa escura e ícone próprio da Niki.
+**Versão:** 0.5.0 — interpretação de intenções e sugestões de ações com confirmação.
 
 O Niki possui:
-- Interface desktop em PySide6, com painel lateral, cabeçalho, área de conversa e campo de mensagem.
-- Barra de título nativa do Windows harmonizada com a paleta escura e ícone próprio para janela e barra de tarefas.
+- Interface desktop em PySide6 com tema noturno e identidade visual própria.
 - Histórico persistente em \`data/conversation.json\`.
 - Integração com provedores compatíveis com a API da OpenAI.
-- Abertura local de aplicativos e sites por uma lista fixa de destinos permitidos.
-- Registro local das tentativas de abertura em \`data/actions.jsonl\`.
+- Interpretação estruturada de mensagens para sugerir a abertura de aplicativos e sites permitidos.
+- Confirmação explícita antes de executar ações sugeridas pela IA.
+- Abertura direta de destinos permitidos quando o usuário dá um comando explícito.
+- Registro local de tentativas de abertura em \`data/actions.jsonl\`.
 
-O histórico completo fica no computador. Para gerar uma resposta, o Niki envia ao provedor de IA as últimas 40 mensagens da conversa, além das instruções do assistente.
+### Exemplos de linguagem natural
 
-### Ações disponíveis
+- "Preciso fazer uma conta" → pode sugerir abrir a Calculadora.
+- "Quero assistir alguma coisa" → pode sugerir abrir o YouTube.
+- "Preciso anotar uma ideia" → pode sugerir abrir o Bloco de Notas.
 
-Exemplos: "abrir a calculadora", "abra o YouTube" ou "abrir https://exemplo.com".
+Para sugestões implícitas, o Niki sempre pergunta antes de abrir. Se a intenção estiver ambígua, a resposta deve pedir esclarecimento em vez de executar uma ação.
 
-Aplicativos permitidos: Calculadora, Bloco de Notas, Paint, Explorador de Arquivos, Gerenciador de Tarefas e navegador padrão.
+### Destinos permitidos
 
-Sites por nome: Google, YouTube, GitHub, Gmail, ChatGPT, Roblox e Wikipedia. Também aceita endereços HTTP/HTTPS digitados diretamente.
+Aplicativos: Calculadora, Bloco de Notas, Paint, Explorador de Arquivos, Gerenciador de Tarefas e navegador padrão.
 
-As ações são executadas localmente por uma lista fixa de programas e validação de endereços web. O texto gerado pelo modelo nunca é executado como comando do Windows.
+Sites por nome: Google, YouTube, GitHub, Gmail, ChatGPT, Roblox e Wikipedia. Comando explícito também pode fornecer um endereço HTTP/HTTPS.
 
-## Requisitos
+O modelo retorna uma resposta estruturada. A aplicação valida o destino contra uma lista fixa local; o modelo não pode fornecer comandos, caminhos de executáveis ou URLs arbitrárias para a ferramenta. Nenhum texto gerado pela IA é executado no terminal.
 
-- Windows 10 ou 11
-- Python 3.11+
-- Uma chave de API de um provedor compatível com a API da OpenAI
+## Configuração e execução
 
-## Executar
+Configure \`OPENAI_API_KEY\`, \`OPENAI_BASE_URL\` e \`MODEL_NAME\` no arquivo local \`.env\`, então execute:
 
 \`\`\`powershell
 python main.py
@@ -40,20 +41,18 @@ python main.py
 
 ## Dados locais
 
-Por padrão, o histórico fica em \`data/conversation.json\` e o registro de ações em \`data/actions.jsonl\`. A pasta \`data/\` é ignorada pelo Git.
+O histórico fica em \`data/conversation.json\` e o registro de ações em \`data/actions.jsonl\`. A pasta \`data/\` é ignorada pelo Git.
 
-## Segurança
-
-- Não executar comandos arbitrários do terminal.
-- Não acessar arquivos fora das pastas autorizadas.
-- Pedir confirmação antes de apagar, sobrescrever, instalar, enviar ou publicar algo.
-- Manter registro local das ações realizadas.
-- A abertura de aplicativos é limitada a uma lista fixa; sites aceitam apenas URLs HTTP/HTTPS.
-
-## Desenvolvimento
-
-Testes da ferramenta de abertura:
+## Testes
 
 \`\`\`powershell
 python -m unittest discover -s tests -v
 \`\`\`
+
+## Segurança
+
+- Não executa comandos arbitrários do terminal.
+- Não acessa arquivos fora das pastas autorizadas.
+- Não instala, apaga, envia ou publica conteúdo.
+- Sugestões implícitas exigem confirmação; negar significa que nada é aberto.
+- Somente destinos fixos da lista local podem ser abertos pela IA.
