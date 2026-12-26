@@ -4,7 +4,7 @@ Assistente virtual pessoal para Windows, com identidade visual japonesa contempo
 
 ## Estado atual
 
-**Versão:** 0.9.0 — chamadas de voz contínuas.
+**Versão:** 0.9.1 — detecção de fala adaptativa.
 
 O Niki possui:
 - Interface desktop PySide6 com tema sakura noturno.
@@ -27,7 +27,7 @@ O Niki possui:
 4. A resposta é reproduzida pela voz local do Windows. Você pode começar a falar durante a resposta para interrompê-la.
 5. Clique em **Encerrar chamada** para desligar o microfone.
 
-A detecção de fala usa o nível de áudio e uma pausa de aproximadamente 0,8 segundo. É uma implementação leve, não um sistema profissional de cancelamento de ruído. Microfones muito sensíveis, ruído ambiente ou fala baixa podem exigir ajustes. O uso de fones é recomendado: sem eles, o microfone pode captar a voz reproduzida pela própria Niki e interrompê-la.
+A detecção de fala ajusta os limites ao ruído ambiente, usa um limite mais baixo para manter uma frase já iniciada e aguarda cerca de 0,66 segundo de silêncio para encerrar o trecho. Dois quadros consecutivos ajudam a ignorar estalos isolados. É uma implementação leve, não um sistema profissional de cancelamento de ruído; ambientes muito ruidosos ainda podem prejudicar o reconhecimento. O uso de fones é recomendado: sem eles, o microfone pode captar a voz reproduzida pela própria Niki e interrompê-la.
 
 O microfone permanece ativo somente enquanto a chamada está aberta e após a confirmação explícita. O áudio é segmentado e mantido em memória, sem gravação em arquivo local. Cada trecho reconhecido é enviado à Groq para transcrição em português usando `whisper-large-v3-turbo`; o texto transcrito segue para o modelo definido em `.env`. A resposta falada é sintetizada localmente pelo Windows. Para encerrar a captura, clique em **Encerrar chamada**.
 
