@@ -21,6 +21,9 @@ from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QCheckBox,
+    QDialog,
+    QDialogButtonBox,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -43,13 +46,20 @@ from tools.audio import (
     pcm16_to_wav,
     record_microphone_wav,
 )
-from tools.screen_capture import DEFAULT_SCREEN_QUESTION, extract_screen_question
+from tools.screen_capture import (
+    DEFAULT_SCREEN_QUESTION,
+    VIDEO_IDENTIFICATION_PROMPT,
+    extract_screen_question,
+    extract_screen_video_request,
+)
+from security.permissions import PermissionStore
 from tools.launcher import (
     execute_launch,
     is_launch_command,
     launch_request_from_id,
     parse_launch_request,
     record_action,
+    youtube_search_request,
 )
 
 MAX_CONTEXT_MESSAGES = 40
@@ -99,6 +109,24 @@ class VisionWorker(QObject):
         try:
             self.finished.emit(
                 self.client.analyze_image(self.image_data_uri, self.question)
+            )
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class VideoTargetWorker(QObject):
+    finished = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, client: LLMClient, image_data_uri: str) -> None:
+        super().__init__()
+        self.client = client
+        self.image_data_uri = image_data_uri
+
+    def run(self) -> None:
+        try:
+            self.finished.emit(
+                self.client.identify_visible_video(self.image_data_uri)
             )
         except Exception as exc:
             self.failed.emit(str(exc))
@@ -309,6 +337,8 @@ class MainWindow(QMainWindow):
 
         self.store = ConversationStore()
         self.memory_store = SemanticMemoryStore()
+        self.permissions = PermissionStore()
+        self._pending_screen_action = "analysis"
         self.history = self.store.load()
         self.client: LLMClient | None = None
         self.thread: QThread | None = None
@@ -469,6 +499,14 @@ class MainWindow(QMainWindow):
         header_titles.addWidget(title)
         header_titles.addWidget(subtitle)
 
+        self.permissions_button = QPushButton("Permissões")
+        self.permissions_button.setObjectName("screenButton")
+        self.permissions_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.permissions_button.setToolTip(
+            "Gerencia autorizações persistentes e limitadas da Niki."
+        )
+        self.permissions_button.clicked.connect(self.open_permissions_dialog)
+
         self.screen_button = QPushButton("◎  Analisar tela")
         self.screen_button.setObjectName("screenButton")
         self.screen_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -490,6 +528,8 @@ class MainWindow(QMainWindow):
         version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header_layout.addLayout(header_titles)
         header_layout.addStretch(1)
+        header_layout.addWidget(self.permissions_button)
+        header_layout.addSpacing(8)
         header_layout.addWidget(self.voice_toggle_button)
         header_layout.addSpacing(8)
         header_layout.addWidget(self.screen_button)
@@ -1105,11 +1145,95 @@ class MainWindow(QMainWindow):
             record_user_message=True,
         )
 
+    def open_permissions_dialog(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Permissões da Niki")
+        dialog.setMinimumWidth(470)
+        layout = QVBoxLayout(dialog)
+        layout.setSpacing(10)
+
+        explanation = QLabel(
+            "Autorize somente ações específicas. As opções ficam salvas "
+            "neste computador e podem ser revogadas aqui."
+        )
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+
+        screen_permission = QCheckBox(
+            "Permitir análise da tela sem confirmação adicional"
+        )
+        screen_permission.setChecked(
+            self.permissions.get("screen_analysis")
+        )
+        layout.addWidget(screen_permission)
+        screen_detail = QLabel(
+            "A captura só acontece quando você pedir explicitamente por voz "
+            "ou texto. A imagem será enviada à Groq para análise."
+        )
+        screen_detail.setWordWrap(True)
+        layout.addWidget(screen_detail)
+
+        video_permission = QCheckBox(
+            "Abrir buscas de vídeos identificados sem confirmação"
+        )
+        video_permission.setChecked(
+            self.permissions.get("auto_open_screen_video_search")
+        )
+        layout.addWidget(video_permission)
+        video_detail = QLabel(
+            "Quando você pedir para abrir um vídeo visível, a Niki identifica "
+            "o título e abre uma busca no YouTube. Você escolhe o resultado."
+        )
+        video_detail.setWordWrap(True)
+        layout.addWidget(video_detail)
+
+        privacy_note = QLabel(
+            "A Niki não captura a tela em segundo plano. O microfone continua "
+            "exigindo confirmação ao iniciar cada chamada. Essas opções não "
+            "autorizam comandos arbitrários, cliques, downloads ou exclusão de arquivos."
+        )
+        privacy_note.setWordWrap(True)
+        layout.addWidget(privacy_note)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            try:
+                self.permissions.set_many(
+                    {
+                        "screen_analysis": screen_permission.isChecked(),
+                        "auto_open_screen_video_search": video_permission.isChecked(),
+                    }
+                )
+                self._append_message(
+                    "notice",
+                    "Permissões atualizadas e salvas neste computador.",
+                )
+            except OSError as exc:
+                QMessageBox.warning(
+                    self, "Não foi possível salvar",
+                    f"Erro ao salvar permissões: {exc}"
+                )
+
+    def request_screen_analysis(self) -> None:
+        self._begin_screen_analysis(
+            DEFAULT_SCREEN_QUESTION,
+            user_message="Analise minha tela.",
+            record_user_message=True,
+        )
+
     def _begin_screen_analysis(
         self,
         question: str,
         user_message: str,
         record_user_message: bool,
+        action: str = "analysis",
     ) -> None:
         if self.thread is not None:
             return
@@ -1119,18 +1243,22 @@ class MainWindow(QMainWindow):
             self._append_message("user", user_message)
             self._save_history()
 
-        choice = QMessageBox.question(
-            self,
-            "Permitir análise da tela?",
-            "A Niki vai ocultar a própria janela por um instante, capturar "
-            "a tela principal e enviar a imagem à Groq usando o modelo "
-            "qwen/qwen3.8-27b. A captura pode mostrar conversas, notificações "
-            "ou dados particulares. Feche ou oculte informações que não queira "
-            "compartilhar. A Niki não grava a captura em arquivo local. "
-            "Deseja continuar?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
+        self._pending_screen_action = action
+        if self.permissions.get("screen_analysis"):
+            choice = QMessageBox.StandardButton.Yes
+        else:
+            choice = QMessageBox.question(
+                self,
+                "Permitir análise da tela?",
+                "A Niki vai ocultar a própria janela por um instante, capturar "
+                "a tela principal e enviar a imagem à Groq usando o modelo "
+                "qwen/qwen3.8-27b. A captura pode mostrar conversas, notificações "
+                "ou dados particulares. Feche ou oculte informações que não queira "
+                "compartilhar. A Niki não grava a captura em arquivo local. "
+                "Deseja permitir esta captura?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
 
         if choice != QMessageBox.StandardButton.Yes:
             if record_user_message:
@@ -1149,10 +1277,14 @@ class MainWindow(QMainWindow):
         self.screen_button.setEnabled(False)
         self.voice_input_button.setEnabled(False)
         self.message_input.setEnabled(False)
+        notice = (
+            "Permissão salva: vou analisar a tela após seu pedido explícito."
+            if self.permissions.get("screen_analysis")
+            else "Captura autorizada para este pedido."
+        )
         self._append_message(
             "notice",
-            "Captura autorizada. Vou ocultar esta janela por um instante "
-            "e analisar somente a tela principal.",
+            notice + " Vou ocultar esta janela por um instante e analisar a tela principal.",
         )
         self.hide()
         QTimer.singleShot(450, self._capture_primary_screen)
@@ -1205,6 +1337,8 @@ class MainWindow(QMainWindow):
             encoded = base64.b64encode(raw_image).decode("ascii")
             image_data_uri = "data:image/jpeg;base64," + encoded
             question = self._pending_screen_question
+            action = self._pending_screen_action
+            self._pending_screen_action = "analysis"
 
             self._restore_window_after_capture()
 
@@ -1212,29 +1346,74 @@ class MainWindow(QMainWindow):
                 self.client = LLMClient()
 
             self.thread = QThread(self)
-            self.worker = VisionWorker(
-                self.client,
-                image_data_uri,
-                question,
-            )
+            if action == "video":
+                self.worker = VideoTargetWorker(self.client, image_data_uri)
+                self.worker.finished.connect(self.on_video_target)
+            else:
+                self.worker = VisionWorker(
+                    self.client,
+                    image_data_uri,
+                    question,
+                )
+                self.worker.finished.connect(self.on_reply)
             self.worker.moveToThread(self.thread)
             self.thread.started.connect(self.worker.run)
-            self.worker.finished.connect(self.on_reply)
             self.worker.failed.connect(self.on_error)
             self.worker.finished.connect(self.thread.quit)
             self.worker.failed.connect(self.thread.quit)
             self.thread.finished.connect(self.on_thread_finished)
             self.thread.start()
 
-            # Release this local reference; the worker owns the request payload.
             del image_data_uri
             del encoded
             del raw_image
         except Exception as exc:
+            self._pending_screen_action = "analysis"
             if not self.isVisible():
                 self._restore_window_after_capture()
             self.on_error(f"Não consegui analisar a tela: {exc}")
             self.on_thread_finished()
+
+    def on_video_target(self, title: str) -> None:
+        if not title:
+            answer = (
+                "Não consegui identificar com segurança um único vídeo na tela. "
+                "Tente deixar o título visível e pedir novamente."
+            )
+            self.history.append({"role": "assistant", "content": answer})
+            self._append_message("assistant", answer)
+            self._save_history()
+            self._speak_text(answer)
+            return
+
+        try:
+            request = youtube_search_request(title)
+        except ValueError as exc:
+            self._save_local_assistant_message(str(exc))
+            return
+
+        if self.permissions.get("auto_open_screen_video_search"):
+            try:
+                answer = execute_launch(request)
+                try:
+                    record_action(request, "success")
+                except OSError:
+                    pass
+            except (OSError, RuntimeError, ValueError) as exc:
+                answer = f"Não consegui abrir a busca no YouTube: {exc}"
+                try:
+                    record_action(request, "error")
+                except OSError:
+                    pass
+            self.history.append({"role": "assistant", "content": answer})
+            self._append_message("assistant", answer)
+            self._save_history()
+            self._speak_text(answer)
+        else:
+            self._confirm_suggested_action(
+                request,
+                f"Identifiquei este título na tela: {title}",
+            )
 
     def _toggle_voice_output(self) -> None:
         self.voice_output_enabled = not self.voice_output_enabled
@@ -1583,6 +1762,16 @@ class MainWindow(QMainWindow):
         self.history.append({"role": "user", "content": text})
         self._append_message("user", text)
         self._save_history()
+
+        video_question = extract_screen_video_request(text)
+        if video_question is not None:
+            self._begin_screen_analysis(
+                video_question,
+                user_message=text,
+                record_user_message=False,
+                action="video",
+            )
+            return
 
         screen_question = extract_screen_question(text)
         if screen_question is not None:
