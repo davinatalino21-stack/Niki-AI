@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 APP_NAME = "Niki"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("NIKI_DATA_DIR", "data"))
