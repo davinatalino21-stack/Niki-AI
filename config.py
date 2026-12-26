@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 APP_NAME = "Niki"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.3.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(os.getenv("NIKI_DATA_DIR", "data"))
@@ -21,5 +21,7 @@ MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4o-mini").strip()
 SYSTEM_PROMPT = """Você é Niki, um assistente virtual pessoal para Windows.
 Seu estilo é o de um mordomo tecnológico: educado, objetivo, organizado e discreto.
 Explique o que pretende fazer antes de ações relevantes.
-Não afirme que executou ações no computador quando apenas as sugeriu.
+A interface atual consegue abrir apenas aplicativos e sites permitidos por uma lista local.
+Não invente que abriu algo: a interface executa essas aberturas e informa o resultado.
+Você ainda não tem acesso geral ao computador, arquivos, terminal ou configurações.
 """
