@@ -988,6 +988,7 @@ class MainWindow(QMainWindow):
         self._screen_was_maximized = self.isMaximized()
         self.send_button.setEnabled(False)
         self.screen_button.setEnabled(False)
+        self.voice_input_button.setEnabled(False)
         self.message_input.setEnabled(False)
         self._append_message(
             "notice",
@@ -1087,7 +1088,7 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _prepare_speech_text(text: str) -> str:
         value = html.unescape(text)
-        value = re.sub(r"!? \[([^\]]+)\]\([^)]+\)", r"\1", value)
+        value = re.sub(r"!?\[([^\]]+)\]\([^)]+\)", r"\1", value)
         value = re.sub(r"https?://\S+", "link", value)
         value = re.sub(r"\x60{3}.*?\x60{3}", " bloco de código omitido ", value, flags=re.S)
         value = re.sub(r"[*_~#>]", "", value)
