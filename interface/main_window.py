@@ -12,6 +12,12 @@ from PySide6.QtWidgets import (
 
 from brain.llm_client import LLMClient
 from memory.conversation_store import ConversationStore
+from tools.launcher import (
+    execute_launch,
+    is_launch_command,
+    parse_launch_request,
+    record_action,
+)
 
 # Keep the local archive complete, but send only the latest messages to the
 # model so the prompt does not grow without limit.
@@ -37,7 +43,7 @@ class ReplyWorker(QObject):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Niki — Assistente pessoal")
+        self.setWindowTitle("Niki — Assistente pessoal v0.3")
         self.resize(850, 620)
 
         self.store = ConversationStore()
@@ -50,7 +56,9 @@ class MainWindow(QMainWindow):
 
         heading = QLabel("Niki")
         heading.setStyleSheet("font-size: 26px; font-weight: 600;")
-        subtitle = QLabel("Seu assistente pessoal para Windows • histórico salvo localmente")
+        subtitle = QLabel(
+            "Assistente pessoal para Windows • memória local • abertura controlada de apps e sites"
+        )
         subtitle.setStyleSheet("color: #888;")
 
         self.chat = QTextBrowser()
@@ -90,6 +98,39 @@ class MainWindow(QMainWindow):
         self.history.append({"role": "user", "content": text})
         self._append_message("user", text)
         self._save_history()
+
+        # Opening apps/sites is handled locally through a strict allowlist.
+        # The model never gets to invent or execute a command.
+        if is_launch_command(text):
+            request = parse_launch_request(text)
+            if request is None:
+                answer = (
+                    "Ainda não reconheço esse destino. Posso abrir Calculadora, "
+                    "Bloco de Notas, Paint, Explorador de Arquivos, Gerenciador "
+                    "de Tarefas, o navegador padrão, Google, YouTube, GitHub, "
+                    "Gmail, ChatGPT, Roblox, Wikipedia ou um endereço HTTP/HTTPS."
+                )
+            else:
+                try:
+                    answer = execute_launch(request)
+                    try:
+                        record_action(request, "success")
+                    except OSError as log_error:
+                        answer += (
+                            " (Aviso: não consegui registrar a ação localmente: "
+                            f"{log_error})"
+                        )
+                except (OSError, RuntimeError, ValueError) as exc:
+                    answer = f"Não consegui concluir a abertura: {exc}"
+                    try:
+                        record_action(request, "error")
+                    except OSError:
+                        pass
+
+            self.history.append({"role": "assistant", "content": answer})
+            self._append_message("assistant", answer)
+            self._save_history()
+            return
 
         self.send_button.setEnabled(False)
         self.message_input.setEnabled(False)
