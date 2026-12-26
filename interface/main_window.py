@@ -174,6 +174,7 @@ class VoiceCallWorker(QObject):
                 blocksize=FRAME_SAMPLES,
                 latency="low",
             ) as stream:
+                was_busy = False
                 while not self._stop_event.is_set():
                     frame, overflowed = stream.read(FRAME_SAMPLES)
                     if overflowed:
@@ -181,7 +182,14 @@ class VoiceCallWorker(QObject):
 
                     busy, assistant_speaking = self._state()
                     if busy:
+                        if not was_busy:
+                            detector.reset()
+                        was_busy = True
                         continue
+
+                    if was_busy:
+                        detector.reset()
+                        was_busy = False
 
                     speech_started, pcm_segment = detector.process(bytes(frame))
                     if speech_started and assistant_speaking:
