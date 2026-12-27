@@ -44,10 +44,10 @@ def pcm16_to_wav(
 class VoiceActivityDetector:
     """Adaptive energy + WebRTC speech detector for 30 ms mono PCM frames.
 
-    Energy thresholds cheaply reject silence; WebRTC VAD then distinguishes
-    speech-like frames from many non-speech sounds, including much background
-    music. The WebRTC dependency is optional at runtime, with energy-only
-    fallback. Audio is held only in memory.
+    WebRTC VAD distinguishes speech-like frames from many non-speech sounds,
+    including much background music. Adaptive energy detection is retained as
+    a fallback when the WebRTC dependency is unavailable. Audio is held only
+    in memory.
     """
 
     def __init__(
@@ -106,18 +106,18 @@ class VoiceActivityDetector:
         return start_threshold, min(start_threshold, continue_threshold)
 
     def _is_speech_frame(self, pcm_frame: bytes, energy_voiced: bool) -> bool:
-        if not energy_voiced:
-            return False
         if self._speech_classifier is None:
-            return True
+            return energy_voiced
 
         try:
+            # Let WebRTC evaluate even quieter frames: a loud music bed can
+            # raise the room's energy floor while a person is still speaking.
             return bool(self._speech_classifier.is_speech(pcm_frame, SAMPLE_RATE))
         except Exception:
             # An unexpected VAD error should not permanently disable the call.
             self._speech_classifier = None
             self.speech_filter_available = False
-            return True
+            return energy_voiced
 
     def _reset_segment(self) -> None:
         self._speech_hits = 0
