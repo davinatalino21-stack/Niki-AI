@@ -58,6 +58,9 @@ class VoiceActivityDetector:
         maximum_segment_frames: int = 600,
         pre_roll_frames: int = 10,
         start_confirmation_frames: int = 2,
+        use_webrtcvad: bool = True,
+        webrtc_mode: int = 2,
+        speech_classifier=None,
     ) -> None:
         self.calibration_frames = max(1, calibration_frames)
         self.silence_frames = max(1, silence_frames)
